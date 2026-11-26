@@ -10,6 +10,8 @@
 - messages:      수용 곤란 메시지. 같은 문구가 질환 코드별로 따로 오므로
                  (hpid, msg_type, sym_code, dept, msg, start_dtm) 단위로 first_seen/last_seen 갱신.
 - collection_runs: 수집 성공/실패 기록 (데이터 공백 구간 확인용).
+- recommendations: 서버가 1순위로 추천한 병원 기록 (쏠림 방지용, algorithm.ranking).
+                 위치는 약 1km 칸 이름(area)만 남긴다. 같은 칸의 반복 요청은 한 번으로 센다.
 """
 import json
 import os
@@ -66,6 +68,13 @@ CREATE TABLE IF NOT EXISTS collection_runs (
     new_count INTEGER,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS recommendations (
+    at TEXT NOT NULL,
+    hpid TEXT NOT NULL,
+    ktas INTEGER,
+    area TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recommendations_at ON recommendations(at);
 """
 
 
@@ -188,7 +197,23 @@ def log_run(conn: sqlite3.Connection, started_at: str, kind: str, ok: bool,
     )
 
 
+def log_recommendation(conn: sqlite3.Connection, at: str, hpid: str, ktas: int | None, area: str) -> None:
+    conn.execute("INSERT INTO recommendations (at, hpid, ktas, area) VALUES (?,?,?,?)", (at, hpid, ktas, area))
+
+
 # ---------- 읽기 (서버/알고리즘) ----------
+
+def recent_recommendations(conn: sqlite3.Connection, since: str, hpids: list[str]) -> dict[str, int]:
+    """since 이후 병원별 1순위 추천 수. 같은 위치 칸(area)의 반복 요청은 한 번으로 센다."""
+    if not hpids:
+        return {}
+    marks = ",".join("?" * len(hpids))
+    rows = conn.execute(
+        f"SELECT hpid, COUNT(DISTINCT area) FROM recommendations WHERE at >= ? AND hpid IN ({marks}) GROUP BY hpid",
+        (since, *hpids),
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
 
 def latest_success(conn: sqlite3.Connection, kind: str) -> str | None:
     row = conn.execute(
@@ -198,13 +223,31 @@ def latest_success(conn: sqlite3.Connection, kind: str) -> str | None:
 
 
 def current_hospital_states(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """좌표가 있고 병상 정보가 있는 기관의 최신 상태."""
+    """좌표가 있고 병상 정보가 있는 기관의 최신 상태.
+
+    CROSS JOIN 은 병원 → 병상 순서를 고정한다. 그냥 JOIN 이면 SQLite 가 병상 기록 전체를 훑어서
+    수집 DB(병상 기록 255만 건)에서 40초 넘게 걸린다.
+    """
     return conn.execute(
         """SELECT h.hpid, h.name, h.address, h.tel, h.er_tel, h.lat, h.lon, b.hvidate, b.hvec
            FROM hospitals h
-           JOIN bed_snapshots b ON b.hpid = h.hpid
-           WHERE h.lat IS NOT NULL AND h.lon IS NOT NULL
+           CROSS JOIN bed_snapshots b
+           WHERE h.lat IS NOT NULL AND h.lon IS NOT NULL AND b.hpid = h.hpid
              AND b.hvidate = (SELECT MAX(hvidate) FROM bed_snapshots WHERE hpid = h.hpid)"""
+    ).fetchall()
+
+
+def active_message_rows(conn: sqlite3.Connection, hpids: list[str]) -> list[sqlite3.Row]:
+    """가장 최근 메시지 수집에서 보였고 아직 종료되지 않은 메시지 행 (hpid, msg_type, sym_code, sym_name, dept, msg)."""
+    last = latest_success(conn, "messages")
+    if not last or not hpids:
+        return []
+    marks = ",".join("?" * len(hpids))
+    return conn.execute(
+        f"""SELECT hpid, msg_type, sym_code, sym_name, dept, msg FROM messages
+            WHERE last_seen = ? AND (end_dtm IS NULL OR end_dtm >= ?) AND hpid IN ({marks})
+            ORDER BY start_dtm DESC, sym_code""",
+        (last, iso(now_kst()), *hpids),
     ).fetchall()
 
 
@@ -213,18 +256,8 @@ def active_messages(conn: sqlite3.Connection, hpids: list[str]) -> dict[str, lis
 
     같은 문구는 질환명을 묶어 '[대동맥응급(복부), 수족지접합] 의료진 부족' 형태로 합친다.
     """
-    last = latest_success(conn, "messages")
-    if not last or not hpids:
-        return {}
-    marks = ",".join("?" * len(hpids))
-    rows = conn.execute(
-        f"""SELECT hpid, msg, sym_name FROM messages
-            WHERE last_seen = ? AND (end_dtm IS NULL OR end_dtm >= ?) AND hpid IN ({marks})
-            ORDER BY start_dtm DESC, sym_code""",
-        (last, iso(now_kst()), *hpids),
-    ).fetchall()
     grouped: dict[str, dict[str, list[str]]] = {}
-    for r in rows:
+    for r in active_message_rows(conn, hpids):
         names = grouped.setdefault(r["hpid"], {}).setdefault(r["msg"], [])
         # '응급실'(Y000) 은 특정 질환이 아닌 일반 메시지라 꼬리표에서 제외
         if r["sym_name"] and r["sym_name"] != "응급실" and r["sym_name"] not in names:

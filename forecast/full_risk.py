@@ -3,6 +3,7 @@
 실행:
     python -m forecast.full_risk                       # 30·60분, 구간 이동 평가. 결과: data/models/full_risk_report.json
     python -m forecast.full_risk --horizons 30 --folds 4 --fold-days 2 --seeds 0 1 2
+    python -m forecast.full_risk --save                # 서비스용 모델 학습·저장. 결과: data/models/full_risk/
 
 설계
 - 표본: 병원 × 5분 격자 시각. t 와 t+H 둘 다 정상값(오래된 값·수집 공백·의심값 아님)인 칸만 쓴다.
@@ -25,132 +26,44 @@ import pandas as pd
 from sklearn.metrics import average_precision_score, brier_score_loss, log_loss, roc_auc_score
 
 from egen import store
+from forecast import features
+from forecast.features import FEATURE_SETS
 
-SLOT_MIN = 5
 VALID_DAYS = 2
 NEAR_FULL = (1, 3)
-NEIGHBORS = 5
-LAGS_MIN = [5, 15, 30, 60, 120]
-
-FEATURE_SETS = {
-    "base": ["hvec", "hvs01", "occupancy", *[f"d{m}" for m in LAGS_MIN], "min60", "max60", "data_age_min",
-             "hour", "dow", "weekend", "target_hour", "emcls", "hosp_mean", "prof_now", "prof_target", "prof_delta"],
-    "spatial": ["nb_full", "nb_occ", "nb_docc30"],
-    "message": ["msg_blocked", "msg_all_blocked", "msg_ask", "severe_blocked", "msg_series"],
-}
+SEEDS = [0, 1, 2]
+MODEL_DIR = store.DEFAULT_DB.parent / "models" / "full_risk"
 
 
 # ---------- 데이터 ----------
 
-def _matrix(grid: pd.DataFrame, column: str) -> pd.DataFrame:
-    return grid.pivot(index="t", columns="hpid", values=column)
-
-
-def _neighbors(hospitals: pd.DataFrame, columns: pd.Index, k: int = NEIGHBORS) -> dict[str, list[str]]:
-    """위경도 기준 가까운 병원 k 곳 (자기 자신 제외)."""
-    h = hospitals.set_index("hpid").reindex(columns)
-    lat, lon = np.radians(h["lat"].to_numpy(float)), np.radians(h["lon"].to_numpy(float))
-    d = (np.sin((lat[:, None] - lat[None]) / 2) ** 2
-         + np.cos(lat[:, None]) * np.cos(lat[None]) * np.sin((lon[:, None] - lon[None]) / 2) ** 2)
-    np.fill_diagonal(d, np.inf)
-    d = np.where(np.isnan(d), np.inf, d)
-    order = np.argsort(d, axis=1)[:, :k]
-    return {columns[i]: [columns[j] for j in order[i]] for i in range(len(columns))}
-
-
-def _message_features(messages: pd.DataFrame, index: pd.Index, columns: pd.Index) -> dict[str, pd.DataFrame]:
-    m = messages
-    general, severe = m["msg_type"] == "응급", m["msg_type"] == "중증"
-    blocked = m["status"].isin(["불가", "기존 환자만"])
-    whole = (m["departments"] == "전체") & (m["disease_codes"] == "") & (m["conditions"] == "")
-    flags = {
-        "msg_blocked": general & blocked,
-        "msg_all_blocked": general & blocked & whole,
-        "msg_ask": general & (m["caution"].str.contains("문의", na=False) | (m["status"] == "어려움")),
-        "severe_blocked": severe & blocked,
-    }
-    out = {}
-    for name, mask in flags.items():
-        counts = m.loc[mask].groupby(["t", "hpid"]).size().unstack(fill_value=0)
-        out[name] = counts.reindex(index=index, columns=columns, fill_value=0).astype(float)
-    series = m.loc[general].groupby(["t", "hpid"])["series_id"].nunique().unstack(fill_value=0)
-    out["msg_series"] = series.reindex(index=index, columns=columns, fill_value=0).astype(float)
-    return out
-
-
-def build_dataset(processed: Path, horizon: int) -> pd.DataFrame:
-    """병원 × 시각 표본과 특징, 목표(full_future). 학습 기간에 따라 달라지는 특징은 add_profile 이 붙인다."""
+def load_inputs(processed: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """전처리 결과에서 학습 대상 병원의 격자, 병원 정보, 메시지 격자를 읽는다."""
     grid = pd.read_parquet(processed / "beds_grid.parquet",
                            columns=["hpid", "t", "hvec", "hvs01", "data_age_min", "is_stale", "collection_gap",
                                     "hvec_suspect"])
     hospitals = pd.read_parquet(processed / "hospitals_clean.parquet")
     grid = grid[grid["hpid"].isin(hospitals.loc[~hospitals["exclude_candidate"], "hpid"])]
-    grid["ok"] = ~grid["is_stale"] & ~grid["collection_gap"] & (grid["hvec_suspect"] != True) & grid["hvec"].notna()
+    messages = pd.read_parquet(processed / "message_grid.parquet", columns=features.MESSAGE_COLUMNS)
+    return grid, hospitals, messages
 
-    hvec = _matrix(grid, "hvec").astype(float)
-    T, H = hvec.index, hvec.columns
-    ok = _matrix(grid, "ok").reindex(index=T, columns=H).fillna(False).astype(bool)
-    hvec = hvec.where(ok)
-    cap = _matrix(grid, "hvs01").astype(float).reindex(index=T, columns=H)
-    cap = cap.where(cap > 0).ffill()
-    age = _matrix(grid, "data_age_min").astype(float).reindex(index=T, columns=H)
 
-    k = horizon // SLOT_MIN
-
-    f: dict[str, pd.DataFrame] = {"hvec": hvec, "hvs01": cap, "occupancy": 1 - hvec / cap, "data_age_min": age}
-    for lag in LAGS_MIN:
-        f[f"d{lag}"] = hvec - hvec.shift(lag // SLOT_MIN)
-    f["min60"] = hvec.rolling(60 // SLOT_MIN, min_periods=1).min()
-    f["max60"] = hvec.rolling(60 // SLOT_MIN, min_periods=1).max()
-
-    def broadcast(values) -> pd.DataFrame:
-        return pd.DataFrame(np.repeat(np.asarray(values, float)[:, None], len(H), axis=1), index=T, columns=H)
-
-    target_time = T + pd.Timedelta(minutes=horizon)
-    f["hour"] = broadcast(T.hour + T.minute / 60)
-    f["dow"] = broadcast(T.day_of_week)
-    f["weekend"] = broadcast(T.day_of_week >= 5)
-    f["target_hour"] = broadcast(target_time.hour + target_time.minute / 60)
-    emcls = hospitals.set_index("hpid")["emcls"].reindex(H).astype("category").cat.codes
-    f["emcls"] = pd.DataFrame(np.repeat(emcls.to_numpy()[None], len(T), axis=0), index=T, columns=H)
-
-    # 주변 병원: 만실 비율, 평균 점유율, 30분 점유율 변화
-    nb = _neighbors(hospitals, H)
-    full_now = (hvec <= 0).astype(float).where(hvec.notna())
-    occ = f["occupancy"]
-    f["nb_full"] = pd.DataFrame({h: full_now[nb[h]].mean(axis=1) for h in H})
-    f["nb_occ"] = pd.DataFrame({h: occ[nb[h]].mean(axis=1) for h in H})
-    f["nb_docc30"] = f["nb_occ"] - f["nb_occ"].shift(30 // SLOT_MIN)
-
-    messages = pd.read_parquet(processed / "message_grid.parquet",
-                               columns=["hpid", "t", "series_id", "msg_type", "departments", "disease_codes",
-                                        "conditions", "status", "caution"])
-    f |= _message_features(messages, T, H)
-
-    future = hvec.shift(-k)
+def build_dataset(processed: Path, horizon: int) -> pd.DataFrame:
+    """병원 × 시각 표본과 특징, 목표(full_future). 학습 기간에 따라 달라지는 특징은 add_profile 이 붙인다."""
+    grid, hospitals, messages = load_inputs(processed)
+    frames, hvec = features.feature_frames(grid, hospitals, messages, horizon)
+    future = hvec.shift(-(horizon // features.SLOT_MIN))
     mask = (hvec.notna() & future.notna()).to_numpy()
-    rows = {name: frame.reindex(index=T, columns=H).to_numpy(float)[mask] for name, frame in f.items()}
-    tt = np.broadcast_to(np.asarray(T)[:, None], mask.shape)[mask]
-    hh = np.broadcast_to(np.asarray(H)[None], mask.shape)[mask]
-    df = pd.DataFrame({"t": tt, "hpid": hh, **rows})
+    df = features.to_rows(frames, mask)
     df["full_future"] = (future.to_numpy()[mask] <= 0).astype(int)
-    t_index = pd.DatetimeIndex(df["t"])
-    df["day"] = t_index.normalize()
-    df["hour_int"] = t_index.hour
-    df["target_hour_int"] = (t_index + pd.Timedelta(minutes=horizon)).hour
-    return df
+    df.attrs["hospitals"] = list(hvec.columns)
+    df.attrs["emcls_categories"] = features.emcls_categories(hospitals, hvec.columns)
+    return features.add_time_keys(df, horizon)
 
 
 def add_profile(df: pd.DataFrame, train_end: pd.Timestamp) -> pd.DataFrame:
     """병원 평균 병상과 병원 × 시간대별 평균을 train_end 이전 행으로만 만들어 붙인다."""
-    train = df[df["t"] < train_end]
-    out = df.copy()
-    out["hosp_mean"] = out["hpid"].map(train.groupby("hpid")["hvec"].mean())
-    prof = train.groupby(["hpid", "hour_int"])["hvec"].mean()
-    out["prof_now"] = pd.MultiIndex.from_arrays([out["hpid"], out["hour_int"]]).map(prof).to_numpy(float)
-    out["prof_target"] = pd.MultiIndex.from_arrays([out["hpid"], out["target_hour_int"]]).map(prof).to_numpy(float)
-    out["prof_delta"] = out["prof_target"] - out["prof_now"]
-    return out
+    return features.apply_profile(df, features.profile_tables(df[df["t"] < train_end]))
 
 
 def folds(df: pd.DataFrame, n_folds: int, fold_days: int) -> list[dict]:
@@ -184,6 +97,45 @@ def fit_lgbm(train: pd.DataFrame, valid: pd.DataFrame, features: list[str], seed
     dvalid = lgb.Dataset(valid[features], valid["full_future"], reference=dtrain)
     return lgb.train(params, dtrain, num_boost_round=2000, valid_sets=[dvalid],
                      callbacks=[lgb.early_stopping(100, verbose=False)])
+
+
+# ---------- 서비스용 모델 저장 ----------
+
+def train_final(df: pd.DataFrame, horizon: int, seeds: list[int]) -> tuple[list[lgb.Booster], dict, pd.DataFrame]:
+    """마지막 VALID_DAYS 일은 조기 종료용, 그 앞은 전부 학습. 특징은 전부(base+spatial+message).
+
+    돌려주는 검증 예측은 확률 보정·Conformal 기준을 만드는 데 쓴다 (조기 종료에도 쓴 구간이라 약간 낙관적).
+    """
+    train_end = df["day"].max() - pd.Timedelta(days=VALID_DAYS - 1)
+    tables = features.profile_tables(df[df["t"] < train_end])
+    data = features.apply_profile(df, tables)
+    train, valid = data[data["t"] < train_end], data[data["t"] >= train_end]
+    used = features.ALL_FEATURES
+    boosters = [fit_lgbm(train, valid, used, seed) for seed in seeds]
+    p = np.mean([b.predict(valid[used], num_iteration=b.best_iteration) for b in boosters], axis=0)
+    valid_pred = valid[["t", "hpid", "hvec", "full_future"]].assign(p_full=p)
+    meta = {
+        "horizon": horizon, "features": used, "seeds": seeds,
+        "best_iterations": [b.best_iteration for b in boosters],
+        "hospitals": df.attrs["hospitals"], "emcls_categories": df.attrs["emcls_categories"],
+        "train_start": str(df["t"].min()), "train_end": str(train_end), "valid_end": str(df["t"].max()),
+        "trained_at": store.iso(store.now_kst()),
+        "valid": metrics(valid["full_future"].to_numpy(), p),
+    }
+    return boosters, meta | {"_tables": tables}, valid_pred
+
+
+def save_model(out_dir: Path, horizon: int, boosters: list[lgb.Booster], meta: dict, valid_pred: pd.DataFrame) -> Path:
+    d = out_dir / f"{horizon}min"
+    d.mkdir(parents=True, exist_ok=True)
+    for seed, b in zip(meta["seeds"], boosters):
+        b.save_model(str(d / f"seed{seed}.txt"), num_iteration=b.best_iteration)
+    tables = meta.pop("_tables")
+    tables["hosp_mean"].rename("hvec").reset_index().to_parquet(d / "hosp_mean.parquet", index=False)
+    tables["prof"].rename("hvec").reset_index().to_parquet(d / "profile.parquet", index=False)
+    valid_pred.to_parquet(d / "valid_predictions.parquet", index=False)
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    return d
 
 
 # ---------- 평가 ----------
@@ -297,9 +249,17 @@ def main() -> None:
     parser.add_argument("--horizons", type=int, nargs="+", default=[30, 60])
     parser.add_argument("--folds", type=int, default=4)
     parser.add_argument("--fold-days", type=int, default=2)
-    parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    parser.add_argument("--save", action="store_true", help="평가 대신 서비스용 모델을 학습해 저장")
+    parser.add_argument("--model-dir", type=Path, default=MODEL_DIR)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
+    if args.save:
+        for horizon in args.horizons:
+            df = build_dataset(args.processed, horizon)
+            boosters, meta, valid_pred = train_final(df, horizon, args.seeds)
+            print(save_model(args.model_dir, horizon, boosters, meta, valid_pred), meta["valid"], flush=True)
+        return
     report = {}
     args.out.parent.mkdir(parents=True, exist_ok=True)
     for horizon in args.horizons:

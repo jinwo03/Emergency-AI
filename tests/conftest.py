@@ -6,6 +6,11 @@ from pathlib import Path
 
 _tmp = tempfile.mkdtemp()
 os.environ["EGEN_DB_PATH"] = str(Path(_tmp) / "test.db")
+# 안전 필터가 실제 정답 폴더 대신 빈 폴더를 읽게 한다 (필요한 테스트만 따로 채움)
+os.environ["LABELS_DIR"] = str(Path(_tmp) / "labels")
+# 실제 저장 모델 대신 없는 폴더 → 수용 확률이 필요한 테스트는 직접 바꿔 끼운다
+os.environ["FULL_RISK_MODEL_DIR"] = str(Path(_tmp) / "no_model")
+os.environ["ACCEPTANCE_REFRESH"] = "0"
 # 계약 테스트는 LLM 없이도 같은 결과가 나와야 하므로 규칙 기반으로 고정 (LLM 품질은 별도 평가)
 os.environ.setdefault("TRIAGE_BACKEND", "rule")
 

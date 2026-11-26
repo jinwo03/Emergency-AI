@@ -92,16 +92,23 @@ def _answer_lines(answer: dict, dept: str) -> list[dict]:
     return [_line(i, *line, source) for i, line in enumerate(answer["lines"], 1)]
 
 
+def message_lines(msg_type: str, msg: str, msg_norm: str, sym_code: str, dept: str, is_placeholder: bool,
+                  answers: dict[str, dict]) -> list[dict]:
+    """메시지 1건을 줄 목록으로 푼다. 전처리(build_targets)와 서버의 안전 필터가 같이 쓴다.
+    진료과가 빈 응급 메시지는 아무에게도 걸리지 않으면 위험하므로 '전체'로 본다."""
+    dept = dept or ALL_DEPARTMENTS
+    if msg_type == "중증":
+        return _rule_lines(severe_status(msg, is_placeholder), ALL_DEPARTMENTS, sym_code, "code_rule")
+    if msg_norm in answers:
+        return _answer_lines(answers[msg_norm], dept)
+    return _rule_lines(general_status(msg), dept, "", "text_rule")
+
+
 def build_targets(messages: pd.DataFrame, answers: dict[str, dict]) -> tuple[pd.DataFrame, dict]:
     """메시지 1행을 줄 단위 행으로 푼다. answers 는 정규화 문구 → {source, lines, ...} (message_answers.load)."""
     rows = []
     for m in messages.itertuples():
-        if m.msg_type == "중증":
-            lines = _rule_lines(severe_status(m.msg, m.is_placeholder), ALL_DEPARTMENTS, m.sym_code, "code_rule")
-        elif m.msg_norm in answers:
-            lines = _answer_lines(answers[m.msg_norm], m.dept)
-        else:
-            lines = _rule_lines(general_status(m.msg), m.dept, "", "text_rule")
+        lines = message_lines(m.msg_type, m.msg, m.msg_norm, m.sym_code, m.dept, m.is_placeholder, answers)
         for line in lines:
             rows.append({
                 "hpid": m.hpid, "series_id": m.series_id, "episode_no": m.episode_no, "msg_type": m.msg_type,

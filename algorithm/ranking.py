@@ -1,23 +1,61 @@
-"""병원 순위 산출.
+"""병원 순위 산출: 안전 필터 → 수용 확률 → 도착 시간 → 설명.
 
-현재는 베이스라인 (c) '규칙 필터 + 거리순' 만 구현되어 있어 항상 mode=fallback 으로 응답한다.
-TODO(알고리즘 담당): LightGBM 수용 확률 + 랭킹 모델을 붙이고, 신뢰도가 충분하면 mode=ai 로 응답.
+1. 후보: 현재 위치에서 가까운 CANDIDATE_POOL 곳.
+2. 안전 필터(algorithm.safety_filter): 도착 시각에 이 환자가 불가·기존 환자만인 병원은 뺀다.
+   점수 계산 전에 거르므로 확률이 아무리 높아도 다시 들어오지 않는다.
+3. 수용 확률(algorithm.acceptance): 도착 시점 만실 확률 p_full 로
+   accept_prob = (1 - p_full) × (1 - 메시지 위험). 메시지 위험은 '어려움'만 0.5 (나머지는 이미 빠짐).
+4. 순위: 비용 = 도착 시간(분) + PENALTY_MIN × (1 - accept_prob) 이 작은 순.
+   PENALTY_MIN 은 거절당했을 때 잃는 시간이다. 재생 평가(forecast.simulate)에서 15·30·60 을 비교해 30 을 쓴다.
+5. 설명(algorithm.explain): 모델 기여도(SHAP)를 넘겨 문장을 만든다. 순위는 바꾸지 않는다.
+   만실 위험이 EXPLAIN_MIN_P_FULL 미만이면 기여도를 넘기지 않는다 (확률이 거의 1인데 '낮춘 요인'이 나오면 헷갈림).
+   보여주는 확률은 DISPLAY_MAX_PROB 로 자른다 (보정 전 모델이 100% 를 말하지 않게). 순위는 자르기 전 값으로 정한다.
+
+mode=ai: 모델이 있고 병상 수집이 최근(acceptance.FRESH_MIN 이내)이며 후보의 절반 이상을 예측했을 때.
+예측이 없는 병원은 비용 계산에만 지금 병상으로 추정한 값을 쓰고(병상 모름 0.5) accept_prob 는 비워 둔다.
+조건이 안 되면 mode=fallback: 병상 있는 곳 거리순, 경고 문구.
+
+쏠림 방지: 우리 앱이 최근 CROWD_WINDOW_MIN 분 동안 그 병원을 1순위로 추천한 수 ÷ 지금 가용 병상(최소 1) = 부하.
+KTAS 3~5 환자의 mode=ai 순위에만 비용 CROWD_MAX_MIN × min(부하, 1) 분을 더한다.
+더하는 값이 최대 CROWD_MAX_MIN 분이라서 비용(도착 시간 기준) 차이가 그 안인 병원끼리만 순서가 바뀐다.
+KTAS 1~2 는 가장 좋은 병원으로 바로 보낸다. 추천 기록은 모든 요청의 1순위를 남긴다 (store.recommendations).
+
+확신 낮음(Conformal, forecast.conformal): mode=ai 인데 1순위 병원의 도착 시 만실 확률이 conformal 상한 이상이거나
+1순위에 모델 예측이 없으면 LOW_CONFIDENCE_NOTE 경고를 붙인다. 순서와 mode 는 바꾸지 않는다.
+재생 시뮬레이션(11/22~25, 환자 15,000명)에서 이런 요청은 1.0% 였고, 그 요청들에서도 AI 순서가
+거리·병상순보다 총 소요 시간이 2.2분 짧았다 (95% 구간 0.6~3.9분). 그래서 fallback 으로 바꾸지 않고 경고만 한다.
 """
+import logging
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 
+from algorithm import acceptance, safety_filter
 from algorithm.errors import DataUnavailableError
 from algorithm.explain import explain
 from contracts.schemas import RankedHospital, RecommendationMode, RecommendationResult
 from egen import store
 
-CANDIDATE_POOL = 30          # 가까운 순으로 이만큼 뽑은 뒤 규칙 정렬
+log = logging.getLogger(__name__)
+
+CANDIDATE_POOL = 30          # 가까운 순으로 이만큼 뽑은 뒤 정렬
 ROAD_FACTOR = 1.3            # 직선거리 → 도로거리 보정
 AVG_SPEED_KMH = 40           # 임시 ETA 가정. TODO: 지도 API(카카오/OSRM) ETA 로 교체
+PENALTY_MIN = 30
+MESSAGE_RISK = {"어려움": 0.5}
+MIN_PREDICTED_RATIO = 0.5    # 후보 중 이 비율 이상을 예측해야 mode=ai
+UNKNOWN_P_FULL = 0.5
+DISPLAY_MAX_PROB = 0.99
+EXPLAIN_MIN_P_FULL = 0.05
+CROWD_WINDOW_MIN = 30        # 추천받은 환자가 도착해 병상값에 반영되기 전까지로 잡은 시간
+CROWD_MAX_MIN = 5
+CROWD_KTAS = {3, 4, 5}
 FALLBACK_WARNING = (
     "AI 예측 모델 준비 중입니다. 가용 병상이 있는 가까운 병원 순으로 보여드립니다. "
     "출발 전 병원에 전화로 수용 가능 여부를 확인하세요."
 )
+EXCLUDED_NOTE = "응급 메시지상 이 환자를 받기 어려운 병원 {n}곳은 목록에서 뺐습니다."
+LOW_CONFIDENCE_NOTE = "1순위 병원도 도착할 때 병상이 없을 수 있습니다. 출발 전 전화로 확인하세요."
+ALL_EXCLUDED_NOTE = "가까운 병원이 모두 응급 메시지상 이 환자를 받기 어렵다고 알렸습니다. 반드시 전화로 확인하세요."
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -32,6 +70,17 @@ def estimate_eta_min(distance_km: float) -> int:
     return max(1, round(distance_km * ROAD_FACTOR / AVG_SPEED_KMH * 60))
 
 
+def cost(eta_min: float, accept_prob: float, penalty: float = PENALTY_MIN) -> float:
+    return eta_min + penalty * (1 - accept_prob)
+
+
+def _estimated_p_full(beds: int | None) -> float:
+    """모델 예측이 없을 때 지금 병상으로 추정한 만실 확률."""
+    if beds is None:
+        return UNKNOWN_P_FULL
+    return 1.0 if beds <= 0 else 0.0
+
+
 def rank_hospitals(
     lat: float,
     lon: float,
@@ -44,8 +93,8 @@ def rank_hospitals(
 ) -> RecommendationResult:
     """현재 위치와 환자 상태로 병원 순위를 산출한다.
 
-    age, patient_conditions 는 응급 메시지의 대상 줄(진료과·질환·조건)과 환자를 맞추는 데 쓴다.
-    TODO(알고리즘 담당): 아직 베이스라인은 쓰지 않는다.
+    departments, conditions, patient_conditions 는 응급 메시지의 줄(진료과·질환·조건)과 환자를 맞추는 데 쓴다.
+    age 는 문구의 나이 기준(예: '3개월 이하 소아 불가')과 비교한다.
 
     신뢰도가 낮으면 mode=fallback, accept_prob=None, warning 에 안내 문구를 채운다.
     hospitals 는 rank 오름차순, 최대 limit 개.
@@ -57,34 +106,97 @@ def rank_hospitals(
             raise DataUnavailableError("수집된 병상 데이터가 없습니다. 수집기를 실행하세요.")
 
         nearest = sorted(states, key=lambda s: haversine_km(lat, lon, s["lat"], s["lon"]))[:CANDIDATE_POOL]
-        notices = store.active_messages(conn, [s["hpid"] for s in nearest])
+        hpids = [s["hpid"] for s in nearest]
+        notices = store.active_messages(conn, hpids)
+        message_rows = store.active_message_rows(conn, hpids)
+        recent = store.recent_recommendations(conn, store.iso(now - timedelta(minutes=CROWD_WINDOW_MIN)), hpids)
 
-    # 규칙: 가용 병상 > 0 인 곳 우선, 그 안에서 거리순
-    def sort_key(s):
-        has_beds = s["hvec"] is not None and s["hvec"] > 0
-        return (not has_beds, haversine_km(lat, lon, s["lat"], s["lon"]))
+    # 1·2. 안전 필터: 도착 시각 기준으로 판정 (시간 조건이 있는 메시지 때문)
+    dist = {s["hpid"]: haversine_km(lat, lon, s["lat"], s["lon"]) for s in nearest}
+    eta = {h: estimate_eta_min(d) for h, d in dist.items()}
+    local_now = now.replace(tzinfo=None)
+    verdicts = safety_filter.verdicts(message_rows, departments, conditions, patient_conditions,
+                                      {h: local_now + timedelta(minutes=m) for h, m in eta.items()}, age=age)
+    allowed = [s for s in nearest if not verdicts.get(s["hpid"], safety_filter.Verdict()).excluded]
+    n_excluded = len(nearest) - len(allowed)
+    notes = [EXCLUDED_NOTE.format(n=n_excluded)] if n_excluded else []
+    if not allowed:   # 모두 빠지면 빈 목록 대신 그대로 보여주고 경고한다
+        allowed, notes = nearest, [ALL_EXCLUDED_NOTE]
 
+    # 3. 수용 확률
+    preds = acceptance.predict_accept_prob({s["hpid"]: eta[s["hpid"]] for s in allowed})
+    ai = len(preds) >= MIN_PREDICTED_RATIO * len(allowed)
+
+    def message_risk(h: str) -> float:
+        return MESSAGE_RISK.get(verdicts.get(h, safety_filter.Verdict()).status, 0.0)
+
+    def accept_prob(s) -> float:
+        h = s["hpid"]
+        p_full = preds[h].p_full if h in preds else _estimated_p_full(s["hvec"])
+        return (1 - p_full) * (1 - message_risk(h))
+
+    def crowd_min(s) -> float:
+        if ktas not in CROWD_KTAS:
+            return 0.0
+        return CROWD_MAX_MIN * crowd_load(recent.get(s["hpid"], 0), s["hvec"])
+
+    # 4. 순위
+    if ai:
+        ordered = sorted(allowed, key=lambda s: (cost(eta[s["hpid"]], accept_prob(s)) + crowd_min(s), dist[s["hpid"]]))
+        top = preds.get(ordered[0]["hpid"])
+        if top is None or top.confident is False:
+            notes.append(LOW_CONFIDENCE_NOTE)
+        mode, warning = RecommendationMode.ai, " ".join(notes) or None
+    else:
+        def sort_key(s):
+            has_beds = s["hvec"] is not None and s["hvec"] > 0
+            return (not has_beds, dist[s["hpid"]])
+        ordered = sorted(allowed, key=sort_key)
+        mode, warning = RecommendationMode.fallback, " ".join([FALLBACK_WARNING, *notes])
+
+    # 5. 응답과 설명
     hospitals = []
-    for rank, s in enumerate(sorted(nearest, key=sort_key)[:limit], start=1):
-        dist = haversine_km(lat, lon, s["lat"], s["lon"])
+    for rank, s in enumerate(ordered[:limit], start=1):
+        h = s["hpid"]
         age_min = int((now - datetime.fromisoformat(s["hvidate"])).total_seconds() // 60)
-        beds = s["hvec"]
-        h = RankedHospital(
+        shown = round(min(accept_prob(s), DISPLAY_MAX_PROB), 3) if ai and h in preds else None
+        item = RankedHospital(
             rank=rank,
-            hpid=s["hpid"],
+            hpid=h,
             name=s["name"],
             tel=s["er_tel"] or s["tel"],
             lat=s["lat"],
             lon=s["lon"],
-            distance_km=round(dist, 2),
-            eta_min=estimate_eta_min(dist),
-            accept_prob=None,
-            beds_available=beds,
+            distance_km=round(dist[h], 2),
+            eta_min=eta[h],
+            accept_prob=shown,
+            beds_available=s["hvec"],
             data_age_min=max(0, age_min),
-            notices=notices.get(s["hpid"], []),
+            notices=notices.get(h, []),
         )
-        # 추천 사유 문장 (C). 순위는 바꾸지 않음. AI 모드가 붙으면 SHAP 기여도를 contributions 로 넘기면 됨
-        h.reason = explain(h, ktas, departments, conditions)
-        hospitals.append(h)
+        risky = ai and h in preds and preds[h].p_full >= EXPLAIN_MIN_P_FULL
+        contributions = preds[h].contributions if risky else None
+        item.reason = explain(item, ktas, departments, conditions, contributions)
+        hospitals.append(item)
 
-    return RecommendationResult(mode=RecommendationMode.fallback, warning=FALLBACK_WARNING, hospitals=hospitals)
+    if hospitals:
+        _record(now, hospitals[0].hpid, ktas, lat, lon)
+    return RecommendationResult(mode=mode, warning=warning, hospitals=hospitals)
+
+
+def crowd_load(recent: int, beds: int | None) -> float:
+    """최근 1순위 추천 수 ÷ 가용 병상(최소 1), 1 에서 자른다."""
+    return min(recent / max(beds or 0, 1), 1.0)
+
+
+def area_of(lat: float, lon: float) -> str:
+    """약 1km 칸 이름. 정확한 위치는 남기지 않는다."""
+    return f"{lat:.2f},{lon:.2f}"
+
+
+def _record(now: datetime, hpid: str, ktas: int, lat: float, lon: float) -> None:
+    try:
+        with store.connect() as conn:
+            store.log_recommendation(conn, store.iso(now), hpid, ktas, area_of(lat, lon))
+    except Exception:          # 기록 실패로 추천 응답을 막지 않는다
+        log.warning("추천 기록 실패", exc_info=True)

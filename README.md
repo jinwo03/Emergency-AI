@@ -18,7 +18,7 @@ ETA 기반 응급실 수용 확률 예측 · 추천 시스템.
 | `algorithm/` | 알고리즘 담당 | `analyze_symptoms`, `rank_hospitals`, `get_hospital` 구현. 메시지 줄 × 환자 × 시각 → 상태 `message_match.py` |
 | `server/main.py` | 서버(연결) 담당 | 엔드포인트 ↔ 알고리즘 함수 연결, 세션, 에러 처리 |
 | `egen/` | 데이터 담당 | E-Gen API 클라이언트(`client.py`), SQLite 저장소(`store.py`), 5분 주기 수집기(`collector.py`) |
-| `forecast/` | 데이터 담당 | 도착 시점 만실 위험 예측 실험 `full_risk.py`, 추천 방식 비교 시뮬레이션 `simulate.py` (전처리 결과를 읽음) |
+| `forecast/` | 데이터 담당 | 도착 시점 만실 위험 예측 `full_risk.py`(평가·모델 저장), 학습·서비스 공용 특징 `features.py`, 추천 방식 비교 시뮬레이션 `simulate.py` |
 | `preprocessing/` | 데이터 담당 | 수집 DB 를 읽기 전용으로 읽어 학습용 데이터 생성 (정리 `clean.py`, 5분 격자 `grid.py`, 메시지 줄 연결 `message_status.py`, 해석 결과 모음(정답 시트 → 분류 모델) `message_answers.py`, 메시지 분류 모델 `classify_messages.py`·시간 규칙 `message_time.py`, 정답 초안용 LLM 해석 `parse_messages.py`, 문구 정답 세트 `label_set.py`) |
 | `data/` | (git 제외) | `egen.db` 수집 DB, `collector.log`, `processed/` 전처리 결과, `labels/` 정답 시트·분류 결과, `models/` 예측·분류 모델 |
 | `tests/test_contract.py` | 공동 | 계약 테스트. 항상 통과해야 함 |
@@ -94,6 +94,9 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 .venv/Scripts/python.exe -m preprocessing.parse_messages --retry-invalid   # 형식 오류였던 문구도 다시 제출
 .venv/Scripts/python.exe -m preprocessing.parse_messages --export-review   # 검수용 CSV
 .venv/Scripts/python.exe -m forecast.full_risk   # 도착 시점 만실 위험 예측 실험 (30·60분). 결과: data/models/full_risk_report.json
+.venv/Scripts/python.exe -m forecast.full_risk --save   # 서비스용 모델 저장 (약 3분). 결과: data/models/full_risk/ → 서버가 algorithm/acceptance.py 로 읽음
+.venv/Scripts/python.exe -m forecast.calibrate          # 확률 보정 비교 (none/platt/isotonic). 고른 뒤 --save <방법>
+.venv/Scripts/python.exe -m forecast.conformal          # Conformal 만실 확률 상한 (alpha 0.1) 계산·저장 → 1순위 확신 낮음 경고
 .venv/Scripts/python.exe -m forecast.simulate --patients 3000 --penalty 15 30 60   # 추천 방식 비교 (full_risk 먼저). 결과: data/models/simulation_report.json
 .venv/Scripts/python.exe -m preprocessing.score_parses --details scores.csv   # 정답 시트와 비교한 점수 (학습용·학습용 검수분·시험용·시험용 중복 제외)
 .venv/Scripts/python.exe -m preprocessing.score_parses --provisional   # 사람이 아직 안 채운 시험용은 임시 답(Claude 작성, data/labels/claude_provisional_test_answers_do_not_open.jsonl)으로 채점. 전처리도 사람 입력 전까지 이 임시 답을 씀

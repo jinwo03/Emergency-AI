@@ -33,6 +33,17 @@ FEATURE_LABELS = {
     "has_block_msg": "수용 곤란 메시지", "msg_block": "수용 곤란 메시지",
     "dept_available": "필요 진료과 진료 가능 여부", "sym_available": "해당 질환 수용 가능 여부",
     "accept_rate_7d": "최근 7일 수용 가능 비율", "accept_rate_24h": "최근 24시간 수용 가능 비율",
+    # B 만실 예측 모델 특징 (forecast/features.py)
+    "hvs01": "기준 병상 수", "occupancy": "응급실 점유율",
+    "d5": "최근 5분 병상 변화", "d15": "최근 15분 병상 변화", "d30": "최근 30분 병상 변화",
+    "d60": "최근 1시간 병상 변화", "d120": "최근 2시간 병상 변화",
+    "min60": "최근 1시간 최저 병상", "max60": "최근 1시간 최고 병상",
+    "weekend": "주말 여부", "target_hour": "도착 시간대", "emcls": "응급의료기관 종류",
+    "hosp_mean": "병원 평소 병상", "prof_now": "지금 시간대 평소 병상", "prof_target": "도착 시간대 평소 병상",
+    "prof_delta": "도착 시간대 평소 병상 변화",
+    "nb_full": "주변 병원 만실 비율", "nb_occ": "주변 병원 점유율", "nb_docc30": "주변 병원 점유율 변화",
+    "msg_blocked": "수용 불가 메시지", "msg_all_blocked": "전체 수용 불가 메시지", "msg_ask": "확인 필요 메시지",
+    "severe_blocked": "중증질환 수용 불가 메시지", "msg_series": "응급 메시지 수",
 }
 
 STALE_MIN = 60     # 이보다 오래된 병상 정보는 주의 문구

@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from algorithm.acceptance import p_full_at
 from algorithm.message_match import Patient, status_for
 from algorithm.ranking import estimate_eta_min
 from egen import store
@@ -125,9 +126,7 @@ class World:
         fallback = p0 if not np.isnan(now) else 0.5
         p30 = self.preds[30].get((s, h), fallback)
         p60 = self.preds[60].get((s, h), p30)
-        if eta <= 30:
-            return p0 + (p30 - p0) * eta / 30
-        return p30 + (p60 - p30) * min(eta - 30, 30) / 30
+        return p_full_at(p0, p30, p60, eta)
 
 
 def candidates(world: World, lat: float, lon: float, exclude: set) -> pd.DataFrame:

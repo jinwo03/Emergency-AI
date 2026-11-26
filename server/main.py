@@ -4,7 +4,9 @@
 문서: http://localhost:8000/docs
 """
 import logging
+import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, Request
@@ -14,6 +16,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import algorithm
+from algorithm import acceptance
 from contracts.schemas import (
     ErrorResponse,
     HospitalDetail,
@@ -27,7 +30,15 @@ from contracts.schemas import (
 KST = timezone(timedelta(hours=9))
 log = logging.getLogger("server")
 
-app = FastAPI(title="Emergency-AI API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # 수용 확률을 백그라운드에서 미리 계산 (새 병상 수집 뒤 첫 요청이 몇 초 기다리지 않게). 끄기: ACCEPTANCE_REFRESH=0
+    if os.getenv("ACCEPTANCE_REFRESH", "1") != "0":
+        acceptance.start_refresher()
+    yield
+
+
+app = FastAPI(title="Emergency-AI API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 ERROR_RESPONSES = {400: {"model": ErrorResponse}, 404: {"model": ErrorResponse},

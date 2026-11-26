@@ -74,18 +74,26 @@ def _read(conn: sqlite3.Connection, sql: str, *params) -> pd.DataFrame:
     return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
 
 
-def load_bed_runs(conn: sqlite3.Connection) -> pd.Series:
-    """병상 수집에 성공한 시각. 격자의 범위와 수집 공백 판단에 쓴다."""
-    runs = _read(conn, "SELECT started_at FROM collection_runs WHERE kind='beds' AND ok=1 ORDER BY started_at")
+def load_bed_runs(conn: sqlite3.Connection, since: str = "") -> pd.Series:
+    """병상 수집에 성공한 시각. 격자의 범위와 수집 공백 판단에 쓴다. since(ISO 문자열) 이후만 읽을 수 있다."""
+    runs = _read(conn, "SELECT started_at FROM collection_runs WHERE kind='beds' AND ok=1 AND started_at >= ? "
+                       "ORDER BY started_at", since)
     if runs.empty:
         raise ValueError("병상 수집 성공 기록이 없습니다")
     return _timestamps(runs["started_at"]).sort_values().reset_index(drop=True)
 
 
-def clean_beds(conn: sqlite3.Connection) -> tuple[pd.DataFrame, dict]:
+def clean_beds(conn: sqlite3.Connection, since: str = "", hpids: list[str] | None = None
+               ) -> tuple[pd.DataFrame, dict]:
+    """서비스 때는 hpids 와 since(ISO 문자열)를 줘서 그 병원들의 since 이후 갱신(hvidate)만 읽는다.
+    기본키(hpid, hvidate) 색인을 타므로 큰 DB 에서도 빠르다. 그보다 오래된 갱신은 격자에서 어차피 오래된 값이 된다."""
     fields = [*BED_FIELDS, *EQUIPMENT_FIELDS]
     extracted = ", ".join(f"json_extract(raw, '$.{f}') AS {f}" for f in fields)
-    df = _read(conn, f"SELECT hpid, hvidate, first_seen, hvec, {extracted} FROM bed_snapshots")
+    sql = f"SELECT hpid, hvidate, first_seen, hvec, {extracted} FROM bed_snapshots"
+    if hpids is None:
+        df = _read(conn, sql)
+    else:
+        df = _read(conn, f"{sql} WHERE hpid IN ({','.join('?' * len(hpids))}) AND hvidate >= ?", *hpids, since)
     stats = {"source_rows": len(df), "null_hvec_dropped": int(df["hvec"].isna().sum())}
 
     df = df.dropna(subset=["hvec"])
@@ -133,11 +141,13 @@ def normalize_message(text: str) -> str:
     return "".join(text.split()).rstrip(".").lower()
 
 
-def clean_messages(conn: sqlite3.Connection) -> tuple[pd.DataFrame, dict]:
+def clean_messages(conn: sqlite3.Connection, since: str = "") -> tuple[pd.DataFrame, dict]:
+    """since(ISO 문자열)를 주면 그 뒤까지 보인 메시지만 읽는다."""
     df = _read(
         conn,
         """SELECT hpid, msg_type, sym_code, sym_name, dept, msg, start_dtm, end_dtm, first_seen, last_seen
-           FROM messages""",
+           FROM messages WHERE last_seen >= ?""",
+        since,
     )
     is_placeholder = df["msg"] == PLACEHOLDER_MSG
     no_information = is_placeholder & (df["sym_code"] == GENERAL_SYM_CODE)
