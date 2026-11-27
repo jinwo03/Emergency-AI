@@ -96,7 +96,8 @@ class RankedHospital(BaseModel):
 class RecommendationResult(BaseModel):
     """알고리즘 rank_hospitals() 의 반환값."""
     mode: RecommendationMode
-    warning: str | None = Field(None, description="fallback 시 사용자에게 보여줄 경고")
+    warning: str | None = Field(None, description="사용자에게 보여줄 경고. fallback 안내, 메시지로 뺀 병원 수, "
+                                                  "1순위 확신 낮음(전화 확인). mode=ai 여도 올 수 있다")
     hospitals: list[RankedHospital]
 
 

@@ -115,3 +115,11 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 ```
 
 앱에서 접속: 같은 와이파이면 `http://<서버PC 내부IP>:8000` (`ipconfig` 의 IPv4 주소, Windows 방화벽 8000 포트 허용 필요). 외부에서는 Cloudflare Tunnel / ngrok 주소 사용.
+
+외부 주소(ngrok 고정 도메인)로 열기와 통합 테스트:
+```bash
+# .env 에 APP_API_KEY(앱과 나눠 가질 키), NGROK_DOMAIN(고정 도메인) 추가, ngrok config add-authtoken 한 번
+powershell -ExecutionPolicy Bypass -File scripts/run_public.ps1    # 키가 없으면 시작하지 않음
+.venv/Scripts/python.exe scripts/smoke_test.py --base https://<NGROK_DOMAIN>   # 증상 분석 → 추천 → 상세, 키 없는 요청 401 확인
+```
+앱은 모든 `/v1/*` 요청에 `X-API-Key` 헤더를 붙인다. `mode=ai` 여도 `warning` 이 오면 보여준다 (제외 병원·확신 낮음 안내).

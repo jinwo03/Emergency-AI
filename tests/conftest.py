@@ -11,6 +11,8 @@ os.environ["LABELS_DIR"] = str(Path(_tmp) / "labels")
 # 실제 저장 모델 대신 없는 폴더 → 수용 확률이 필요한 테스트는 직접 바꿔 끼운다
 os.environ["FULL_RISK_MODEL_DIR"] = str(Path(_tmp) / "no_model")
 os.environ["ACCEPTANCE_REFRESH"] = "0"
+os.environ["SESSIONS_PATH"] = str(Path(_tmp) / "sessions.json")
+os.environ["APP_API_KEY"] = ""     # .env 값보다 먼저 비워 둔다 (키 검사는 test_server_security 에서만 켠다)
 # 계약 테스트는 LLM 없이도 같은 결과가 나와야 하므로 규칙 기반으로 고정 (LLM 품질은 별도 평가)
 os.environ.setdefault("TRIAGE_BACKEND", "rule")
 
