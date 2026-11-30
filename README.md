@@ -60,8 +60,8 @@ get_hospital(hpid: str) -> HospitalDetail | None
 
 현재 상태:
 - `get_hospital`: 수집 DB 실데이터
-- `rank_hospitals`: 수집 DB 실데이터 + 베이스라인(가용 병상 있는 곳 우선 → 거리순), 항상 `mode=fallback`
-- `analyze_symptoms`: 목(mock) 규칙
+- `rank_hospitals`: 안전 필터 → 도착 시점 수용 확률(LightGBM) → 비용(ETA + 60 × 거절 위험) → 쏠림 방지 → Conformal 경고 → 설명. 모델이 없거나 수집이 늦으면 `mode=fallback`(병상 있는 곳 거리순)
+- `analyze_symptoms`: Local LLM 증상 분석 + 되묻기 (`algorithm/triage.py`)
 
 알고리즘 담당은 `TODO` 부분을 실제 로직으로 교체하고 `pytest` 통과를 확인한 뒤 넘긴다. 서버 코드는 수정할 필요 없음.
 데이터가 없어 답할 수 없으면 `DataUnavailableError` 를 던지면 서버가 503 `DATA_UNAVAILABLE` 로 응답한다.
@@ -97,6 +97,7 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 .venv/Scripts/python.exe -m forecast.full_risk --save   # 서비스용 모델 저장 (약 3분). 결과: data/models/full_risk/ → 서버가 algorithm/acceptance.py 로 읽음
 .venv/Scripts/python.exe -m forecast.calibrate          # 확률 보정 비교 (none/platt/isotonic). 고른 뒤 --save <방법>
 .venv/Scripts/python.exe -m forecast.conformal          # Conformal 만실 확률 상한 (alpha 0.1) 계산·저장 → 1순위 확신 낮음 경고
+.venv/Scripts/python.exe -m forecast.evaluate_ranking   # 최종 재생 평가: 실제 랭킹 규칙으로 NDCG@5·상위 3곳·KTAS 1~2 안전·쏠림. 결과: data/models/ranking_eval_report.json
 .venv/Scripts/python.exe -m forecast.simulate --patients 3000 --penalty 15 30 60   # 추천 방식 비교 (full_risk 먼저). 결과: data/models/simulation_report.json
 .venv/Scripts/python.exe -m preprocessing.score_parses --details scores.csv   # 정답 시트와 비교한 점수 (학습용·학습용 검수분·시험용·시험용 중복 제외)
 .venv/Scripts/python.exe -m preprocessing.score_parses --provisional   # 사람이 아직 안 채운 시험용은 임시 답(Claude 작성, data/labels/claude_provisional_test_answers_do_not_open.jsonl)으로 채점. 전처리도 사람 입력 전까지 이 임시 답을 씀

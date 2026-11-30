@@ -66,7 +66,7 @@ def km(lat1, lon1, lat2, lon2):
 class World:
     """병상(지금·실제), 예측 확률, 메시지를 시각·병원으로 찾는다."""
 
-    def __init__(self, processed: Path, models: Path):
+    def __init__(self, processed: Path, models: Path, model: str = MODEL):
         grid = pd.read_parquet(processed / "beds_grid.parquet",
                                columns=["hpid", "t", "hvec", "is_stale", "collection_gap", "hvec_suspect"])
         hospitals = pd.read_parquet(processed / "hospitals_clean.parquet")
@@ -79,8 +79,8 @@ class World:
         self.slots = self.hvec.index
         self.preds = {}
         for horizon in (30, 60):
-            p = pd.read_parquet(models / f"full_risk_predictions_{horizon}min.parquet", columns=["t", "hpid", MODEL])
-            self.preds[horizon] = dict(zip(zip(p["t"], p["hpid"]), p[MODEL]))
+            p = pd.read_parquet(models / f"full_risk_predictions_{horizon}min.parquet", columns=["t", "hpid", model])
+            self.preds[horizon] = dict(zip(zip(p["t"], p["hpid"]), p[model]))
         test_t = pd.DatetimeIndex([t for t, _ in self.preds[30]])
         self.test_start, self.test_end = test_t.min(), test_t.max()
         self.messages = self._load_messages(processed)

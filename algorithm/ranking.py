@@ -6,7 +6,8 @@
 3. 수용 확률(algorithm.acceptance): 도착 시점 만실 확률 p_full 로
    accept_prob = (1 - p_full) × (1 - 메시지 위험). 메시지 위험은 '어려움'만 0.5 (나머지는 이미 빠짐).
 4. 순위: 비용 = 도착 시간(분) + PENALTY_MIN × (1 - accept_prob) 이 작은 순.
-   PENALTY_MIN 은 거절당했을 때 잃는 시간이다. 재생 평가(forecast.simulate)에서 15·30·60 을 비교해 30 을 쓴다.
+   PENALTY_MIN 은 거절당했을 때 잃는 시간이다. 최종 재생 평가(forecast.evaluate_ranking)에서 30·60 을 비교해 60 을 쓴다.
+   NDCG@5 는 같고, 1순위가 도착 시 만실인 비율이 0.23% → 0.13% 로 줄며 도착 시간은 +0.03분.
 5. 설명(algorithm.explain): 모델 기여도(SHAP)를 넘겨 문장을 만든다. 순위는 바꾸지 않는다.
    만실 위험이 EXPLAIN_MIN_P_FULL 미만이면 기여도를 넘기지 않는다 (확률이 거의 1인데 '낮춘 요인'이 나오면 헷갈림).
    보여주는 확률은 DISPLAY_MAX_PROB 로 자른다 (보정 전 모델이 100% 를 말하지 않게). 순위는 자르기 전 값으로 정한다.
@@ -40,7 +41,7 @@ log = logging.getLogger(__name__)
 CANDIDATE_POOL = 30          # 가까운 순으로 이만큼 뽑은 뒤 정렬
 ROAD_FACTOR = 1.3            # 직선거리 → 도로거리 보정
 AVG_SPEED_KMH = 40           # 임시 ETA 가정. TODO: 지도 API(카카오/OSRM) ETA 로 교체
-PENALTY_MIN = 30
+PENALTY_MIN = 60
 MESSAGE_RISK = {"어려움": 0.5}
 MIN_PREDICTED_RATIO = 0.5    # 후보 중 이 비율 이상을 예측해야 mode=ai
 UNKNOWN_P_FULL = 0.5

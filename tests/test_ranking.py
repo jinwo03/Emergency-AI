@@ -127,8 +127,8 @@ def test_top_recommendation_is_recorded(monkeypatch):
 
 
 def test_crowding_moves_mild_patients_to_close_alternative(monkeypatch):
-    # 비용: A1100010 = 10분 + 30×0.4 = 22, A1100043 = 25분 + 0 = 25 (차이 3분 < CROWD_MAX_MIN)
-    fake_predictions(monkeypatch, {"A1100015": 0.9, "A1100010": 0.4, "A1100043": 0.0})
+    # 비용: A1100010 = 10분 + 60×0.2 = 22, A1100043 = 25분 + 0 = 25 (차이 3분 < CROWD_MAX_MIN)
+    fake_predictions(monkeypatch, {"A1100015": 0.9, "A1100010": 0.2, "A1100043": 0.0})
     assert algorithm.rank_hospitals(LAT, LON, 3, ["외과"], [], 3).hospitals[0].hpid == "A1100010"
     _recommend("A1100010", 5)                                     # 부하 5/5 = 1 → +5분 → 27
     assert algorithm.rank_hospitals(LAT, LON, 3, ["외과"], [], 3).hospitals[0].hpid == "A1100043"
