@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from algorithm import safety_filter
 from algorithm.acceptance import p_full_at
 from algorithm.message_match import Patient, status_for
 from algorithm.ranking import estimate_eta_min
@@ -44,15 +45,16 @@ BLOCKED = {"불가", "기존 환자만"}
 MSG_RISK = {"불가": 1.0, "기존 환자만": 1.0, "어려움": 0.5}
 MODEL = "lgbm_base"
 
-PROFILES = {
-    "성인 복통": Patient.of(["외과", "소화기내과"], [], ["성인"]),
-    "뇌경색 의심": Patient.of(["신경과"], ["Y0020"], ["성인", "중증"]),
-    "심근경색 의심": Patient.of(["순환기내과"], ["Y0010"], ["성인", "중증"]),
-    "소아 발열": Patient.of(["소아청소년과"], [], ["소아", "경증"]),
-    "성인 골절": Patient.of(["정형외과"], [], ["성인", "외상"]),
-    "눈 외상": Patient.of(["안과"], [], ["성인", "외상"]),
-    "임신 중 복통": Patient.of(["산부인과"], ["Y0111"], ["성인", "임산부"]),
+PROFILE_INPUTS = {   # (진료과, 질환 코드, 환자 조건): 추천 요청에 들어가는 값
+    "성인 복통": (["외과", "소화기내과"], [], ["성인"]),
+    "뇌경색 의심": (["신경과"], ["Y0020"], ["성인", "중증"]),
+    "심근경색 의심": (["순환기내과"], ["Y0010"], ["성인", "중증"]),
+    "소아 발열": (["소아청소년과"], [], ["소아", "경증"]),
+    "성인 골절": (["정형외과"], [], ["성인", "외상"]),
+    "눈 외상": (["안과"], [], ["성인", "외상"]),
+    "임신 중 복통": (["산부인과"], ["Y0111"], ["성인", "임산부"]),
 }
+PROFILES = {name: Patient.of(*args) for name, args in PROFILE_INPUTS.items()}
 POLICIES = ["nearest", "nearest_beds_now", "nearest_beds_msg", "risk_only", "proposed"]
 
 
@@ -86,7 +88,7 @@ class World:
         self.messages = self._load_messages(processed)
 
     def _load_messages(self, processed: Path) -> dict[str, list[tuple]]:
-        """병원 → [(게시 시작, 게시 끝, 줄 목록)]. 수집 결과에 처음 보인 때부터 마지막으로 보인 때(게시 종료 전)까지."""
+        """병원 → [(게시 시작, 게시 끝, 줄 목록, 정규화 문구)]. 수집 결과에 처음 보인 때부터 마지막으로 보인 때(게시 종료 전)까지."""
         m = pd.read_parquet(processed / "message_targets.parquet")
         stop = m["last_seen"].where(m["last_seen"] <= m["end_dtm"], m["end_dtm"])
         m = m.assign(stop=stop)
@@ -95,7 +97,8 @@ class World:
         cols = ["target", "departments", "disease_codes", "conditions", "time", "status", "caution"]
         out: dict[str, list[tuple]] = {}
         for (h, _, _), part in m.groupby(["hpid", "series_id", "episode_no"], sort=False):
-            out.setdefault(h, []).append((part["first_seen"].iloc[0], part["stop"].iloc[0], part[cols].values.tolist()))
+            out.setdefault(h, []).append((part["first_seen"].iloc[0], part["stop"].iloc[0], part[cols].values.tolist(),
+                                          part["msg_norm"].iloc[0]))
         return out
 
     def slot(self, at: pd.Timestamp) -> pd.Timestamp:
@@ -105,15 +108,21 @@ class World:
         s = self.slot(at)
         return float(self.hvec.at[s, h]) if s in self.slots else np.nan
 
-    def msg_status(self, h: str, posted_at: pd.Timestamp, patient: Patient, at: pd.Timestamp) -> str:
-        """posted_at 에 떠 있던 메시지로 본 시각 at 의 이 환자 상태. 가장 나쁜 메시지를 따른다."""
+    def msg_status(self, h: str, posted_at: pd.Timestamp, patient: Patient, at: pd.Timestamp,
+                   direct: Patient | None = None, age: int | None = None) -> str:
+        """posted_at 에 떠 있던 메시지로 본 시각 at 의 이 환자 상태. 가장 나쁜 메시지를 따른다.
+        direct(safety_filter.direct_patient)를 주면 서버 안전 필터처럼 넓은 진료과·나이 기준 밖의 불가를 어려움으로 낮춘다.
+        안 주면 문구를 그대로 맞춘다 (도착 시점 정답)."""
         worst = "가능"
-        order = ["가능", "판단 불가", "미해석", "어려움", "기존 환자만", "불가"]
+        order = safety_filter.SEVERITY
         naive = at.to_pydatetime().replace(tzinfo=None)
-        for start, stop, lines in self.messages.get(h, []):
+        for start, stop, lines, text in self.messages.get(h, []):
             if not start <= posted_at <= stop:
                 continue
-            status, _, _ = status_for(lines, patient, naive)
+            if direct is None:
+                status = status_for(lines, patient, naive)[0]
+            else:
+                status = safety_filter.judge(lines, patient, direct, naive, text, age)[0]
             if order.index(status) > order.index(worst):
                 worst = status
         return worst

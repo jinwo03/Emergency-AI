@@ -10,6 +10,8 @@
 
 상태 계산: 같은 대상의 줄을 위에서부터 보고 처음 맞는 줄을 쓴다. 맞는 줄이 없으면 '그 외' 줄,
 그것도 없으면 메시지가 말하지 않은 시간이므로 '가능'으로 본다.
+
+공휴일: holidays 를 넘기지 않으면 KOREAN_HOLIDAYS 를 쓴다. 외부 라이브러리 없이 상수로 둔다.
 """
 import re
 from dataclasses import dataclass
@@ -19,6 +21,13 @@ ALWAYS = "항상"
 OTHERWISE = "그 외"
 DEFAULT_STATUS = "가능"
 DAY_START, DAY_END = 8 * 60, 18 * 60
+
+# 한국 공휴일 (대체공휴일 포함). 수집 시작(2026-11-14)부터 발표(2026-12-21) 뒤 2027-01 까지만 넣었다.
+# 이 범위 밖에서 쓰려면 날짜를 더한다. 2026-12-25·2027-01-01 은 금요일이라 대체공휴일은 없다.
+KOREAN_HOLIDAYS = frozenset({
+    date(2026, 12, 25),   # 성탄절
+    date(2027, 1, 1),     # 신정
+})
 
 WEEKDAYS = "월화수목금토일"
 NAMED_DAYS = {"평일", "주말", "공휴일", "휴일", "매일"}
@@ -91,7 +100,7 @@ def _day_matches(days: frozenset[str], d: date, holidays: set[date]) -> bool:
     )
 
 
-def matches(spec: str, at: datetime, holidays: set[date] = frozenset()) -> bool:
+def matches(spec: str, at: datetime, holidays: set[date] = KOREAN_HOLIDAYS) -> bool:
     """'그 외'는 다른 줄과 함께 봐야 하므로 여기서는 False 로 둔다."""
     windows = parse(spec)
     if windows == ALWAYS:
@@ -115,7 +124,7 @@ def matches(spec: str, at: datetime, holidays: set[date] = frozenset()) -> bool:
 
 
 def status_at(rules: list[tuple[str, str, str]], at: datetime,
-              holidays: set[date] = frozenset()) -> tuple[str, str]:
+              holidays: set[date] = KOREAN_HOLIDAYS) -> tuple[str, str]:
     """한 대상의 (시간, 상태, 주의) 줄 목록에서 주어진 시각의 (상태, 주의)를 구한다.
 
     주의는 '', '문의'(못 받을 수도 있어 확인 필요), '지연'(받지만 늦어짐), '문의·지연' 중 하나다.

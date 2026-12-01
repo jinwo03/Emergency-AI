@@ -134,3 +134,42 @@ def test_older_child_sees_infant_only_block_hospital():
     infant = algorithm.rank_hospitals(LAT, LON, 4, ["소아청소년과"], [], 5, age=0, patient_conditions=["소아"])
     assert "A1100043" in hpids(older)
     assert "A1100043" not in hpids(infant)
+
+
+# ---------- 메시지 1건 판정 (서버와 재생 평가가 같이 쓴다) ----------
+
+AGE_LINES = [["", "소아청소년과", "", "소아", "", "불가", ""]]
+AT = datetime(2026, 11, 25, 14)
+
+
+def test_judge_downgrades_age_limit_like_verdicts():
+    patient = safety_filter.patient_of(["소아청소년과"], [], ["소아"])
+    direct = safety_filter.direct_patient(["소아청소년과"], [], ["소아"])
+    text = "3개월이하 소아환자 발열 진료불가"
+    assert safety_filter.judge(AGE_LINES, patient, direct, AT, text, age=5)[0] == "어려움"
+    assert safety_filter.judge(AGE_LINES, patient, direct, AT, text, age=0)[0] == "불가"
+    assert safety_filter.judge(AGE_LINES, patient, direct, AT, normalize_message(text), age=5)[0] == "어려움"
+
+
+def test_judge_downgrades_broad_department_only():
+    lines = [["", "혈액·종양내과", "", "", "", "불가", ""]]
+    broad = safety_filter.patient_of(["내과"], [], ["성인"])
+    exact = safety_filter.patient_of(["혈액·종양내과"], [], ["성인"])
+    assert safety_filter.judge(lines, broad, safety_filter.direct_patient(["내과"], [], ["성인"]), AT, "")[0] == "어려움"
+    assert safety_filter.judge(lines, exact, safety_filter.direct_patient(["혈액·종양내과"], [], ["성인"]),
+                               AT, "")[0] == "불가"
+
+
+def test_holiday_block_applies_on_christmas(tmp_path, monkeypatch):
+    msg = "공휴일 외과 진료 불가"
+    labels = tmp_path / "labels"
+    labels.mkdir()
+    record = {"msg_norm": normalize_message(msg), "source": "classifier", "reason": "",
+              "lines": [["", "외과", "", "", "휴일", "불가", ""]]}
+    (labels / "message_cls.jsonl").write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+    monkeypatch.setenv("LABELS_DIR", str(labels))
+    rows = [{"hpid": "H1", "msg_type": "응급", "sym_code": "Y000", "dept": "외과", "msg": msg}]
+    xmas = safety_filter.verdicts(rows, ["외과"], [], ["성인"], {"H1": datetime(2026, 12, 25, 14)})
+    eve = safety_filter.verdicts(rows, ["외과"], [], ["성인"], {"H1": datetime(2026, 12, 24, 14)})
+    assert xmas["H1"].excluded
+    assert "H1" not in eve

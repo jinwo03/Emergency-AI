@@ -60,3 +60,13 @@ def test_tue_wed_night_exception_before_general_night_rule():
     assert time_rule.status_at(rules, at(TUE, "02:00"))[0] == "불가"                       # 월요일 밤
     assert time_rule.status_at(rules, at(datetime(2026, 11, 5), "02:00"))[0] == "가능"     # 수요일 밤
     assert time_rule.status_at(rules, at(SAT, "14:00"))[0] == "불가"
+
+
+def test_korean_holidays_used_by_default():
+    xmas, new_year = datetime(2026, 12, 25, 10), datetime(2027, 1, 1, 10)   # 둘 다 금요일
+    assert {xmas.date(), new_year.date()} <= time_rule.KOREAN_HOLIDAYS
+    for day in (xmas, new_year):
+        assert not time_rule.matches("평일 주간", day)
+        assert time_rule.matches("공휴일", day) and time_rule.matches("휴일", day)
+    assert time_rule.matches("평일 주간", datetime(2026, 12, 24, 10))
+    assert time_rule.matches("평일 주간", xmas, frozenset())                # 직접 넘기면 그 목록을 쓴다

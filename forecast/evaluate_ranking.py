@@ -6,8 +6,10 @@
 
 환경(병상·메시지·예측 찾기, 환자 위치·시각·유형 뽑기)은 forecast.simulate 와 같다. 예측은 서비스 모델과 같은 특징 묶음.
 랭킹은 algorithm.ranking 의 상수·함수(CANDIDATE_POOL, cost, MESSAGE_RISK, 예측 없을 때 추정, 쏠림 부하)를 그대로 쓴다.
-서버 랭킹과 다른 점: 메시지 판정은 전처리된 메시지 줄(message_targets)로 하고, 안전 필터의 '어려움으로 낮추기'
-(넓은 진료과·나이 기준)는 빠져 있다. 그래서 여기 결과는 제외가 조금 더 많은 쪽이다.
+요청 시점 메시지 판정은 서버 안전 필터와 같은 함수(safety_filter.judge)라서 넓은 진료과로만 걸렸거나
+나이 기준 밖인 불가는 '어려움'(메시지 위험 0.5)으로 낮춘다. 환자 나이는 AGE (유형별 대표 나이).
+서버 랭킹과 다른 점: 메시지 줄은 전처리된 결과(message_targets)를 쓴다.
+도착 시점 정답은 문구를 그대로 맞춘다 (나이 기준 밖이어도 불가로 센다. 보수적인 쪽).
 
 방식
 - distance:  거리순 (NDCG 목표의 기준)
@@ -24,7 +26,8 @@
 - ndcg5: 목표 거리순 대비 +15%
 - top3_hit: 상위 3곳 중 수용 가능 병원이 하나라도 있는 비율. 목표 80% 이상
 - KTAS 1~2 의 1순위 부적합 비율. 목표 0%
-  - top1_blocked_known: 요청 시각에 이미 떠 있던 메시지로 불가였던 병원을 1순위로 (안전 필터가 막아야 함)
+  - top1_blocked_known: 요청 시각에 이미 떠 있던 메시지로 문구상 불가였던 병원을 1순위로 (낮추기 전 기준)
+  - top1_downgraded: 그중 안전 필터가 '어려움'으로 낮춰서 남긴 경우 (나이 기준 밖 등)
   - top1_blocked_later: 요청 뒤 새로 올라온 메시지로 도착 시 불가 (요청 시점에는 알 수 없음)
   - top1_full: 도착 시 만실
 
@@ -41,7 +44,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from algorithm import ranking
+from algorithm import ranking, safety_filter
 from algorithm.acceptance import p_full_at
 from algorithm.message_match import Patient
 from forecast import simulate as sim
@@ -52,14 +55,19 @@ TOP_K = 5
 REL_ETA_MIN = 60
 KTAS = {"성인 복통": 3, "뇌경색 의심": 2, "심근경색 의심": 2, "소아 발열": 4, "성인 골절": 4, "눈 외상": 4,
         "임신 중 복통": 3}
+AGE = {"성인 복통": 45, "뇌경색 의심": 70, "심근경색 의심": 60, "소아 발열": 5, "성인 골절": 45, "눈 외상": 45,
+       "임신 중 복통": 30}
+DIRECT = {name: safety_filter.direct_patient(*args) for name, args in sim.PROFILE_INPUTS.items()}
 GROUP_SIZE = 5
 GROUP_RADIUS_KM = 1.0
 
 
 # ---------- 후보와 사실 ----------
 
-def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, at: pd.Timestamp) -> pd.DataFrame:
-    """가까운 CANDIDATE_POOL 곳의 요청 시점 정보(병상·메시지·예측)와 도착 시점 정답."""
+def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, at: pd.Timestamp,
+                    direct: Patient | None = None, age: int | None = None) -> pd.DataFrame:
+    """가까운 CANDIDATE_POOL 곳의 요청 시점 정보(병상·메시지·예측)와 도착 시점 정답.
+    msg_now 는 서버 안전 필터 판정(direct 를 주면 어려움으로 낮추기 포함), msg_now_raw 는 문구 그대로."""
     h = world.hospitals
     d = sim.km(lat, lon, h["lat"].to_numpy(), h["lon"].to_numpy())
     c = pd.DataFrame({"hpid": h.index, "km": d}).nsmallest(ranking.CANDIDATE_POOL, "km").reset_index(drop=True)
@@ -75,8 +83,11 @@ def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, 
                   else ranking._estimated_p_full(None if np.isnan(beds_now) else beds_now))
         beds_true = world.beds(r.hpid, arrive)
         msg_true = world.msg_status(r.hpid, arrive, patient, arrive)
+        msg_raw = world.msg_status(r.hpid, at, patient, arrive)
+        msg_now = (world.msg_status(r.hpid, at, patient, arrive, direct, age)
+                   if direct is not None and msg_raw in sim.BLOCKED else msg_raw)
         rows.append({
-            "beds_now": beds_now, "msg_now": world.msg_status(r.hpid, at, patient, arrive),
+            "beds_now": beds_now, "msg_now": msg_now, "msg_now_raw": msg_raw,
             "predicted": predicted, "p_full": p_full,
             "beds_true": beds_true, "unknown": bool(np.isnan(beds_true)),
             "full_true": bool(not np.isnan(beds_true) and beds_true <= 0),
@@ -134,8 +145,9 @@ def score(c: pd.DataFrame, order: list[int]) -> dict:
         "top3_hit": bool(c.loc[order[:3], "accept"].any()),
         "top1_accept": bool(top["accept"]),
         "top1_full": bool(top["full_true"]),
-        "top1_blocked_known": bool(top["msg_now"] in sim.BLOCKED),
-        "top1_blocked_later": bool(top["blocked_true"] and top["msg_now"] not in sim.BLOCKED),
+        "top1_blocked_known": bool(top["msg_now_raw"] in sim.BLOCKED),
+        "top1_downgraded": bool(top["msg_now_raw"] in sim.BLOCKED and top["msg_now"] not in sim.BLOCKED),
+        "top1_blocked_later": bool(top["blocked_true"] and top["msg_now_raw"] not in sim.BLOCKED),
         "top1_unknown": bool(top["unknown"]),
         "top1_eta": int(top["eta"]),
         "top1_hpid": top["hpid"],
@@ -146,7 +158,7 @@ def evaluate(world: sim.World, patients: pd.DataFrame, penalties: list[float]) -
     rows = []
     for i, p in enumerate(patients.itertuples()):
         patient, ktas = sim.PROFILES[p.profile], KTAS[p.profile]
-        c = candidate_facts(world, patient, p.lat, p.lon, p.t)
+        c = candidate_facts(world, patient, p.lat, p.lon, p.t, DIRECT[p.profile], AGE[p.profile])
         base = {"patient": i, "profile": p.profile, "ktas": ktas}
         rows.append({**base, "policy": "distance", "ai_mode": False, **score(c, order_distance(c))})
         rows.append({**base, "policy": "beds_now", "ai_mode": False, **score(c, order_beds_now(c))})
@@ -161,7 +173,7 @@ def evaluate(world: sim.World, patients: pd.DataFrame, penalties: list[float]) -
 def summarize(df: pd.DataFrame) -> dict:
     out = {"patients": len(df)}
     for k in ("ndcg5", "ndcg5_binary", "top3_hit", "top1_accept", "top1_full", "top1_blocked_known",
-              "top1_blocked_later", "top1_unknown", "ai_mode"):
+              "top1_downgraded", "top1_blocked_later", "top1_unknown", "ai_mode"):
         out[k] = round(float(df[k].astype(float).mean()), 4)
     out["top1_eta_mean"] = round(float(df["top1_eta"].mean()), 2)
     return out
@@ -194,14 +206,15 @@ def report(df: pd.DataFrame) -> dict:
 def crowd_groups(world: sim.World, n_groups: int, penalty: float, seed: int) -> dict:
     rng = np.random.default_rng(seed)
     centers = sim.sample_patients(world, n_groups, seed)
-    patient = sim.PROFILES["성인 복통"]
+    profile = "성인 복통"
+    patient = sim.PROFILES[profile]
     res = {"without": [], "with": []}
     for g in centers.itertuples():
         members = []
         for _ in range(GROUP_SIZE):
             r, th = GROUP_RADIUS_KM * np.sqrt(rng.random()), rng.random() * 2 * np.pi
             members.append((g.lat + r * np.cos(th) / 111.0, g.lon + r * np.sin(th) / (111.0 * np.cos(np.radians(g.lat)))))
-        facts = [candidate_facts(world, patient, la, lo, g.t) for la, lo in members]
+        facts = [candidate_facts(world, patient, la, lo, g.t, DIRECT[profile], AGE[profile]) for la, lo in members]
         for mode in res:
             taken: dict[str, int] = {}
             fails = 0
@@ -236,7 +249,8 @@ def main() -> None:
     results = evaluate(world, patients, args.penalty)
     results.to_parquet(args.models / "ranking_eval_results.parquet", index=False)
     out = {"assumptions": {"patients": args.patients, "radius_km": sim.RADIUS_KM, "candidates": ranking.CANDIDATE_POOL,
-                           "rel_eta_min": REL_ETA_MIN, "ktas_by_profile": KTAS, "model": COLUMN,
+                           "rel_eta_min": REL_ETA_MIN, "ktas_by_profile": KTAS, "age_by_profile": AGE,
+                           "safety_downgrade": True, "model": COLUMN,
                            "period": [str(world.test_start), str(world.test_end)]},
            **report(results)}
     if args.groups:

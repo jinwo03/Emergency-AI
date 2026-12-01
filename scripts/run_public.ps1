@@ -1,4 +1,4 @@
-# 서버를 ngrok 고정 주소로 외부에 연다 (데모·앱 연결용).
+﻿# 서버를 ngrok 고정 주소로 외부에 연다 (데모·앱 연결용).
 #
 # 준비 (한 번만)
 #   1. ngrok 계정의 무료 고정 도메인 확인: https://dashboard.ngrok.com/domains
@@ -18,13 +18,14 @@ $python = Join-Path $root ".venv\Scripts\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }
 
 # .env 값은 python-dotenv 로 읽는다. API 키 값은 출력하지 않고 있는지만 본다.
+# 파이썬 코드에는 작은따옴표만 쓴다 (PowerShell 5.1 은 외부 프로그램 인자의 큰따옴표를 지운다).
 $check = @'
 import os, sys
 from dotenv import load_dotenv
-load_dotenv(".env")
-if not os.getenv("APP_API_KEY"):
-    sys.exit("APP_API_KEY 가 없습니다. 키 없이 외부에 열 수 없습니다 (.env 에 추가).")
-print(os.getenv("NGROK_DOMAIN") or "")
+load_dotenv('.env')
+if not os.getenv('APP_API_KEY'):
+    sys.exit('APP_API_KEY 가 없습니다. 키 없이 외부에 열 수 없습니다 (.env 에 추가).')
+print(os.getenv('NGROK_DOMAIN') or '')
 '@
 $domain = & $python -c $check
 if ($LASTEXITCODE -ne 0) { exit 1 }

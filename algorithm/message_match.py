@@ -55,7 +55,7 @@ def _key(line: list) -> tuple:
 
 
 def status_for(lines: list[list], patient: Patient, at: datetime,
-               holidays: frozenset[date] = frozenset()) -> tuple[str, str, int | None]:
+               holidays: frozenset[date] = time_rule.KOREAN_HOLIDAYS) -> tuple[str, str, int | None]:
     """(상태, 주의, 걸린 줄 번호 0부터). 걸린 줄이 없으면 ('가능', '', None)."""
     for i, line in enumerate(lines):
         if not line_applies(line, patient):

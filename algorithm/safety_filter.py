@@ -14,7 +14,7 @@
 - 나이 기준 밖: 문구에 'N개월 미만', 'N세 이하' 같은 기준이 있고 환자 나이가 그보다 많은 경우.
   한 문구에 다른 제한이 섞여 있을 수 있어서 아주 빼지는 않는다.
 
-공휴일 목록은 아직 없다. 주말은 '휴일'로 맞지만 평일 공휴일은 평일로 본다.
+공휴일은 preprocessing.time_rule.KOREAN_HOLIDAYS (2026-11 ~ 2027-01) 를 쓴다. 평일 공휴일은 '휴일'로 맞는다.
 """
 import os
 import re
@@ -24,7 +24,7 @@ from pathlib import Path
 
 from algorithm.message_match import Patient, status_for
 from contracts.vocab import message_departments
-from preprocessing import message_answers, message_status
+from preprocessing import message_answers, message_status, time_rule
 from preprocessing.clean import PLACEHOLDER_MSG, mask_personal_info, normalize_message
 
 DIFFICULT = "어려움"
@@ -98,25 +98,36 @@ def patient_of(departments, disease_codes, patient_conditions) -> Patient:
     return Patient.of(departments or [], disease_codes or [], patient_conditions or [])
 
 
+def direct_patient(departments, disease_codes, patient_conditions) -> Patient:
+    """넓히지 않은 진료과만 가진 환자. 이 환자로는 안 걸리면 넓힌 진료과 때문에 걸린 것이다."""
+    narrow = [d for d in departments or [] if d not in BROAD_DEPARTMENTS]
+    return Patient(frozenset(message_departments(narrow) | (set(departments or []) & BROAD_DEPARTMENTS)),
+                   frozenset(disease_codes or []), frozenset(patient_conditions or []))
+
+
+def judge(lines: list[list], patient: Patient, direct: Patient, at: datetime, text: str,
+          age: int | None = None, holidays: frozenset[date] = time_rule.KOREAN_HOLIDAYS) -> tuple[str, str]:
+    """메시지 1건의 (상태, 주의). 불가·기존 환자만이어도 넓은 진료과로만 걸렸거나 나이 기준 밖이면 어려움.
+    text 는 원문이나 정규화 문구 (나이 기준 찾기용). 재생 평가(forecast.evaluate_ranking)도 이 함수를 쓴다."""
+    status, caution, _ = status_for(lines, patient, at, holidays)
+    if status in EXCLUDE and (status_for(lines, direct, at, holidays)[0] not in EXCLUDE
+                              or older_than_limit(text, age)):
+        status = DIFFICULT
+    return status, caution
+
+
 def verdicts(rows, departments, disease_codes, patient_conditions, arrive_at: dict[str, datetime],
-             age: int | None = None, holidays: frozenset[date] = frozenset()) -> dict[str, Verdict]:
+             age: int | None = None, holidays: frozenset[date] = time_rule.KOREAN_HOLIDAYS) -> dict[str, Verdict]:
     """병원별 판정. rows 는 store.active_message_rows 결과, arrive_at 은 병원 → 도착 시각(KST, tz 없음)."""
     answer_map = answers()
     patient = patient_of(departments, disease_codes, patient_conditions)
-    # 넓히지 않은 진료과만 가진 환자: 이 환자로는 안 걸리면 넓힌 진료과 때문에 걸린 것
-    narrow = [d for d in departments or [] if d not in BROAD_DEPARTMENTS]
-    direct = Patient(message_departments(narrow) | (set(departments or []) & BROAD_DEPARTMENTS),
-                     patient.disease_codes, patient.conditions)
+    direct = direct_patient(departments, disease_codes, patient_conditions)
     out: dict[str, Verdict] = {}
     for row in rows:
         h = row["hpid"]
         if h not in arrive_at:
             continue
-        lines = lines_of(row, answer_map)
-        status, caution, _ = status_for(lines, patient, arrive_at[h], holidays)
-        if status in EXCLUDE and (status_for(lines, direct, arrive_at[h], holidays)[0] not in EXCLUDE
-                                  or older_than_limit(row["msg"], age)):
-            status = DIFFICULT
+        status, caution = judge(lines_of(row, answer_map), patient, direct, arrive_at[h], row["msg"], age, holidays)
         current = out.get(h, Verdict())
         if SEVERITY.index(status) > SEVERITY.index(current.status):
             out[h] = Verdict(status, caution, row["msg"])
