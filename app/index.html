@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1F2A55" />
+  <title>Emergency-AI 응급실 추천</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            navy: "#1F2A55",
+            primary: "#4C6EF5",
+            page: "#F2F4F9",
+            ink: "#1A2033",
+            muted: "#6B7491",
+            call: "#16A34A",
+            alert: "#E03131"
+          },
+          fontFamily: { sans: ["Pretendard", "Malgun Gothic", "system-ui", "sans-serif"] }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="bg-page text-ink font-sans antialiased">
+
+  <!-- 공통 에러 알림 (두 화면 위에 뜬다) -->
+  <div id="errorBanner" class="hidden fixed top-3 inset-x-3 z-[70] max-w-lg mx-auto rounded-2xl bg-white border border-red-200 shadow-xl p-4">
+    <div class="flex items-start justify-between gap-3">
+      <div class="space-y-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="errorCodeBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-red-50 text-alert">ERROR_CODE</span>
+          <h3 id="errorTitle" class="text-sm font-bold text-ink">오류가 발생했습니다</h3>
+        </div>
+        <p id="errorMessage" class="text-sm text-muted leading-relaxed"></p>
+      </div>
+      <button id="closeErrorBtn" type="button" aria-label="닫기" class="w-8 h-8 rounded-full text-muted hover:bg-page">✕</button>
+    </div>
+    <div id="errorActionRow" class="mt-3 flex flex-wrap gap-2"></div>
+  </div>
+
+  <!-- ================================================================== -->
+  <!-- 초기 화면: 환자 상태 입력                                          -->
+  <!-- ================================================================== -->
+  <div id="screenInput" class="min-h-[100dvh] pb-10">
+
+    <header class="bg-navy text-white rounded-b-[28px] px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-6 shadow-lg">
+      <div class="max-w-lg mx-auto">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-semibold text-white/70">Emergency-AI</span>
+          <span id="serverStatusBadge" class="text-xs px-2 py-0.5 rounded-full bg-white/10 text-white/80">서버 확인 중...</span>
+        </div>
+        <h1 class="mt-3 whitespace-nowrap text-[clamp(20px,6.6vw,28px)] leading-tight font-bold">어디가 어떻게 불편하신가요?</h1>
+
+        <div class="mt-5 flex items-center gap-3">
+          <button id="toggleConfigBtn" type="button" aria-label="서버 설정" class="shrink-0 w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 text-lg">⚙️</button>
+          <button id="sttBtn" type="button" class="flex-1 h-14 rounded-full bg-primary hover:brightness-110 active:scale-[0.98] transition flex items-center justify-center gap-2 shadow-lg shadow-primary/30">
+            <span id="sttIcon" class="text-xl">🎙️</span>
+            <span class="text-left leading-tight">
+              <span id="sttLabel" class="block text-base font-bold">눌러서 말하기 (음성)</span>
+              <span id="sttSubLabel" class="block text-[11px] text-white/75">당황하셨다면 말로 설명하세요</span>
+            </span>
+          </button>
+          <a href="tel:119" aria-label="119 신고" class="shrink-0 w-12 h-12 rounded-full bg-alert flex items-center justify-center text-sm font-extrabold shadow-lg shadow-alert/40">119</a>
+        </div>
+
+        <!-- 서버·시험 설정 (접힘) -->
+        <div id="configPanel" class="hidden mt-5 pt-4 border-t border-white/15 text-xs space-y-3">
+          <div class="grid grid-cols-1 gap-3">
+            <label class="block">
+              <span class="block text-white/60 mb-1">동작 모드</span>
+              <select id="apiModeSelect" class="w-full rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-white">
+                <option value="auto" class="text-ink">자동 (실제 서버 우선)</option>
+                <option value="live" class="text-ink">실제 서버만</option>
+                <option value="mock" class="text-ink">시연 모드 (서버 없이)</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="block text-white/60 mb-1">서버 주소</span>
+              <input id="serverUrlInput" type="text" value="" placeholder="비우면 이 화면을 연 서버" class="w-full rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-white placeholder-white/40" />
+            </label>
+            <label class="block">
+              <span class="block text-white/60 mb-1">API 키</span>
+              <input id="apiKeyInput" type="text" placeholder="주소 끝 #key=... 로 열면 자동 저장" class="w-full rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-white placeholder-white/40" />
+            </label>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-sim="followup" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">되묻기</button>
+            <button type="button" data-sim="fallback" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">Fallback</button>
+            <button type="button" data-sim="ai" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">AI 모드</button>
+            <button type="button" data-sim="err_session" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">세션 만료</button>
+            <button type="button" data-sim="err_data" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">데이터 없음</button>
+            <button id="healthCheckBtn" type="button" class="px-2.5 py-1 rounded-full bg-white/10">서버 확인</button>
+            <a id="openDocsLink" href="#" target="_blank" rel="noopener" class="px-2.5 py-1 rounded-full bg-white/10">API 문서</a>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-lg mx-auto px-4 -mt-1 space-y-4 pt-5">
+
+      <!-- 증상 입력 -->
+      <section class="bg-white rounded-3xl shadow-sm p-4 space-y-3">
+        <h2 class="text-base font-bold">증상</h2>
+        <textarea id="symptomInput" rows="4" placeholder="예: 아버지가 갑자기 가슴이 아프다고 하시면서 식은땀을 흘려요" class="w-full rounded-2xl bg-page border border-transparent focus:border-primary focus:bg-white focus:outline-none p-3.5 text-base placeholder-muted/70 resize-none"></textarea>
+
+        <div class="flex items-center gap-3">
+          <label for="ageInput" class="text-sm text-muted shrink-0">환자 나이</label>
+          <input id="ageInput" type="number" inputmode="numeric" min="0" max="120" placeholder="모르면 비워 두세요" class="flex-1 rounded-xl bg-page px-3 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-primary" />
+          <span class="text-sm text-muted">세</span>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 rounded-2xl bg-page px-3 py-2.5">
+          <span id="locationText" class="text-sm text-amber-700">📍 현재 위치 확인 중...</span>
+          <button id="gpsBtn" type="button" class="shrink-0 text-sm font-semibold text-primary px-2 py-1">현위치 GPS</button>
+        </div>
+
+        <div class="flex gap-2 pt-1">
+          <button id="resetSessionBtn" type="button" class="hidden shrink-0 px-4 py-3.5 rounded-2xl bg-page text-muted font-semibold">처음부터</button>
+          <button id="submitTriageBtn" type="button" class="flex-1 py-3.5 rounded-2xl bg-navy text-white text-base font-bold active:scale-[0.99] transition disabled:opacity-60">응급실 추천받기</button>
+        </div>
+      </section>
+
+      <!-- 되묻기 -->
+      <section id="followUpBox" class="hidden bg-white rounded-3xl shadow-sm p-4 space-y-3 border-2 border-primary/40">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-bold text-primary">한 가지만 더 알려주세요</h2>
+          <span id="sessionIdBadge" class="hidden"></span>
+        </div>
+        <div id="conversationHistory" class="space-y-1.5"></div>
+        <p id="followUpQuestionText" class="rounded-2xl bg-primary/10 p-3.5 text-base font-semibold text-ink">질문 내용</p>
+        <input id="followUpAnswerInput" type="text" placeholder="답변을 입력하거나 말씀해 주세요" class="w-full rounded-2xl bg-page px-3.5 py-3 text-base focus:outline-none focus:ring-2 focus:ring-primary" />
+        <div class="flex gap-2">
+          <button id="followUpSttBtn" type="button" class="flex-1 py-3 rounded-2xl bg-primary/10 text-primary font-bold">🎙️ 말로 답하기</button>
+          <button id="sendFollowUpBtn" type="button" class="flex-1 py-3 rounded-2xl bg-primary text-white font-bold">답변 보내기</button>
+        </div>
+      </section>
+
+      <!-- 예시로 해보기 -->
+      <section class="space-y-2">
+        <h2 class="px-1 text-sm font-semibold text-muted">예시로 해보기</h2>
+        <div class="grid grid-cols-2 gap-3">
+          <button type="button" data-sample="아버지가 갑자기 가슴이 아프다고 쓰러지셨어요" data-age="68" class="sample-btn text-left bg-white rounded-2xl shadow-sm p-3.5 active:scale-[0.98] transition">
+            <span class="block text-sm font-bold">가슴 통증</span>
+            <span class="block mt-1 text-xs text-muted">68세, 바로 추천</span>
+          </button>
+          <button type="button" data-sample="배가 많이 아파요" data-age="35" class="sample-btn text-left bg-white rounded-2xl shadow-sm p-3.5 active:scale-[0.98] transition">
+            <span class="block text-sm font-bold">복통</span>
+            <span class="block mt-1 text-xs text-muted">35세, 되묻기</span>
+          </button>
+        </div>
+      </section>
+
+      <p class="px-1 text-xs text-muted">위급한 상황이면 119 구급대의 안내를 먼저 따르세요.</p>
+    </main>
+  </div>
+
+  <!-- ================================================================== -->
+  <!-- 추천 화면: 지도 + 아래 창                                          -->
+  <!-- ================================================================== -->
+  <div id="screenRecommend" class="hidden fixed inset-0 z-40 bg-page">
+    <div id="map" class="absolute inset-0 z-0"></div>
+
+    <!-- 위에 뜬 바 -->
+    <div class="absolute top-0 inset-x-0 z-20 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pointer-events-none">
+      <div class="max-w-lg mx-auto flex items-center gap-2 pointer-events-auto">
+        <button id="backToInputBtn" type="button" aria-label="증상 다시 입력" class="shrink-0 w-11 h-11 rounded-full bg-white shadow-md text-lg">←</button>
+        <div id="triageResultBar" class="hidden flex-1 min-w-0 h-11 rounded-full bg-white shadow-md px-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <span id="ktasBadge" class="shrink-0 px-2 py-0.5 rounded-full text-xs font-bold bg-alert text-white">KTAS</span>
+          <div id="deptBadges" class="flex gap-1"></div>
+          <div id="conditionBadges" class="flex gap-1"></div>
+        </div>
+        <a href="tel:119" aria-label="119 신고" class="shrink-0 w-11 h-11 rounded-full bg-alert text-white shadow-md flex items-center justify-center text-xs font-extrabold">119</a>
+      </div>
+
+      <!-- AI 예측을 못 쓸 때 경고 -->
+      <div id="fallbackWarningBanner" class="hidden max-w-lg mx-auto mt-2 rounded-2xl bg-amber-50 border border-amber-300 shadow-md p-3 pointer-events-auto">
+        <div class="flex items-center gap-2">
+          <span id="bannerLabel" class="text-xs font-bold text-amber-800">가까운 순 안내</span>
+          <span id="generatedAtText" class="text-[11px] text-amber-700/70"></span>
+        </div>
+        <p id="fallbackWarningText" class="mt-0.5 text-sm text-amber-900"></p>
+      </div>
+    </div>
+
+    <!-- 아래 창 -->
+    <section id="sheet" class="sheet-collapsed absolute inset-x-0 bottom-0 z-30 bg-white rounded-t-[28px] shadow-[0_-8px_30px_rgba(31,42,85,0.15)] flex flex-col max-w-lg mx-auto">
+      <button id="sheetHandle" type="button" aria-label="목록 펼치기" class="shrink-0 w-full pt-2.5 pb-1.5 flex justify-center">
+        <span class="block w-10 h-1.5 rounded-full bg-slate-300"></span>
+      </button>
+      <div id="recommendListTop" class="shrink-0 px-5 pb-2 flex items-end justify-between">
+        <h2 class="text-lg font-bold">추천 응급실 <span id="recommendCountBadge" class="text-primary">-</span></h2>
+        <span id="modeIndicator" class="text-xs text-muted"></span>
+      </div>
+      <div id="hospitalListContainer" class="flex-1 overflow-y-auto overscroll-contain px-4 pb-3 space-y-3"></div>
+      <div class="shrink-0 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-100">
+        <a id="ctaCallBtn" href="tel:119" class="block w-full truncate px-4 py-3.5 rounded-2xl bg-call text-white text-center text-base font-bold active:scale-[0.99] transition">1순위 응급실에 전화하기</a>
+      </div>
+    </section>
+  </div>
+
+  <!-- 병원 상세 -->
+  <div id="hospitalDetailModal" class="hidden fixed inset-0 z-[60] bg-ink/50 flex items-end sm:items-center justify-center">
+    <div class="w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden">
+      <div class="px-5 pt-5 pb-3 flex items-start justify-between gap-3">
+        <div>
+          <span id="modalHpidBadge" class="text-xs text-muted">HPID</span>
+          <h3 id="modalHospitalName" class="text-lg font-bold">병원명</h3>
+        </div>
+        <button id="closeModalBtn" type="button" aria-label="닫기" class="w-9 h-9 rounded-full bg-page text-muted">✕</button>
+      </div>
+      <div id="modalBody" class="px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 text-sm max-h-[75vh] overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
