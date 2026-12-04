@@ -48,14 +48,44 @@ body {
 }
 
 .user-marker-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   border-radius: 9999px;
-  background-color: #10b981;
-  color: #ffffff;
-  border: 2px solid #ffffff;
-  font-weight: 800;
-  font-size: 11px;
-  box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.25);
+  background-color: #4C6EF5;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 8px rgba(76, 110, 245, 0.22), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* ---------- 화면 구조 (초기 화면 / 추천 화면) ---------- */
+body {
+  font-family: 'Pretendard', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 아래 창: 접힘(지도가 주인공) ↔ 펼침(목록 보기) */
+#sheet {
+  transition: height 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet-collapsed { height: 46dvh; }   /* 실제 높이는 app.js 가 카드 2장에 맞춘다 */
+.sheet-collapsed .card-detail { display: none; }
+.sheet-collapsed article { cursor: pointer; }
+.sheet-expanded { height: 86dvh; }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* 키보드로 움직일 때만 포커스 테두리 */
+:focus-visible {
+  outline: 3px solid #4C6EF5;
+  outline-offset: 2px;
+}
+
+/* 1순위까지 점선 */
+.route-line { stroke-dasharray: 6 8; }
+
+@media (prefers-reduced-motion: reduce) {
+  #sheet, .stt-recording { transition: none; animation: none; }
+}
+
+/* 지도 선택 버튼을 위에 뜬 바 아래로 내린다 */
+#screenRecommend .leaflet-top {
+  top: calc(max(0.75rem, env(safe-area-inset-top)) + 56px);
 }
