@@ -81,7 +81,8 @@ class RankedHospital(BaseModel):
     rank: int = Field(..., ge=1)
     hpid: str = Field(..., examples=["A1100010"])
     name: str
-    tel: str | None = None
+    tel: str | None = Field(None, description="전화 걸기용 번호. 응급실 직통이 있으면 그것, 없으면 대표 번호")
+    er_tel: str | None = Field(None, description="응급실 직통 번호 (E-Gen dutyTel3). 없으면 null")
     lat: float
     lon: float
     distance_km: float

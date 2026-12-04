@@ -39,3 +39,36 @@ def test_sessions_survive_restart_and_expire(tmp_path):
     s1.set("b", ["x"])
     s1.pop("b")
     assert SessionStore(path).get("b") is None
+
+
+def test_cors_allows_ngrok_skip_header_from_local_web_app():
+    pre = {"Access-Control-Request-Method": "POST",
+           "Access-Control-Request-Headers": "content-type,ngrok-skip-browser-warning,x-api-key"}
+    ok = client.options("/v1/recommendations", headers={"Origin": "http://localhost:5500", **pre})
+    assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == "http://localhost:5500"
+
+
+def test_recommendations_include_er_tel_and_coordinates():
+    r = client.post("/v1/recommendations", json=BODY)
+    assert r.status_code == 200
+    h = r.json()["hospitals"][0]
+    assert {"er_tel", "tel", "lat", "lon"} <= set(h)
+    assert isinstance(h["lat"], float) and isinstance(h["lon"], float)
+
+
+def test_web_app_served_same_origin_without_key(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    (tmp_path / "index.html").write_text("<!doctype html><title>EA</title>", encoding="utf-8")
+    web = FastAPI()
+    assert main.mount_web(web, tmp_path)
+    monkeypatch.setenv("APP_API_KEY", "secret")
+    c = TestClient(web)
+    page = c.get("/app/")
+    assert page.status_code == 200 and "<title>EA</title>" in page.text
+    root = c.get("/", follow_redirects=False)
+    assert root.status_code in (302, 307) and root.headers["location"] == "/app/"
+
+
+def test_web_app_skipped_when_folder_missing(tmp_path):
+    from fastapi import FastAPI
+    assert not main.mount_web(FastAPI(), tmp_path / "없음")

@@ -166,6 +166,7 @@ def rank_hospitals(
             hpid=h,
             name=s["name"],
             tel=s["er_tel"] or s["tel"],
+            er_tel=s["er_tel"] or None,
             lat=s["lat"],
             lon=s["lon"],
             distance_km=round(dist[h], 2),

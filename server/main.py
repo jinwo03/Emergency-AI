@@ -8,7 +8,11 @@
   외부 주소(ngrok)로 열 때는 반드시 설정한다. scripts/run_public.ps1 은 없으면 시작하지 않는다.
 - CORS_ORIGINS: 브라우저에서 부를 수 있는 출처 (쉼표로 구분). 기본은 localhost·127.0.0.1 만.
   폰 앱(네이티브)은 CORS 와 상관없다. 웹으로 띄운 앱 주소만 넣는다.
+  웹앱(app/)은 파일로 직접 열면(file://) 출처가 null 이라 막힌다. app 폴더에서 python -m http.server 5500 으로 띄운다.
 - SESSIONS_PATH: 되묻기 세션 파일 (기본 data/sessions.json, server.sessions)
+- WEB_DIR: 웹앱(A 담당) 폴더. 기본은 저장소의 app/. 있으면 /app/ 으로 내보내고 / 는 /app/ 으로 보낸다.
+  폰에서 ngrok 주소 하나로 화면과 API 를 같이 쓰게 하려는 것 (같은 출처라 CORS 없음, HTTPS 라 위치·음성 사용 가능).
+  화면 파일은 키 없이 열리고, /v1/* 는 그대로 API 키가 필요하다.
 """
 import logging
 import os
@@ -22,8 +26,9 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import APIKeyHeader
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import algorithm
@@ -60,7 +65,8 @@ app.add_middleware(
     allow_origins=[o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()],
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-API-Key"],
+    # ngrok-skip-browser-warning: 웹앱이 ngrok 무료 도메인의 안내 페이지를 건너뛰려고 붙이는 헤더
+    allow_headers=["Content-Type", "X-API-Key", "ngrok-skip-browser-warning"],
 )
 
 ERROR_RESPONSES = {400: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
@@ -161,3 +167,17 @@ def hospital(hpid: str):
 
 
 app.include_router(v1)
+
+
+def mount_web(target: FastAPI, folder: Path) -> bool:
+    """웹앱 폴더를 /app/ 으로 내보낸다. index.html 이 없으면 아무것도 하지 않는다."""
+    if not (folder / "index.html").is_file():
+        return False
+    target.mount("/app", StaticFiles(directory=folder, html=True), name="web")
+    target.add_api_route("/", lambda: RedirectResponse("/app/"), include_in_schema=False)
+    return True
+
+
+WEB_DIR = Path(os.getenv("WEB_DIR") or Path(__file__).resolve().parent.parent / "app")
+if not mount_web(app, WEB_DIR):
+    log.info("웹앱 폴더가 없어 /app 을 열지 않습니다: %s", WEB_DIR)
