@@ -13,12 +13,34 @@ os.environ["FULL_RISK_MODEL_DIR"] = str(Path(_tmp) / "no_model")
 os.environ["ACCEPTANCE_REFRESH"] = "0"
 os.environ["SESSIONS_PATH"] = str(Path(_tmp) / "sessions.json")
 os.environ["APP_API_KEY"] = ""     # .env 값보다 먼저 비워 둔다 (키 검사는 test_server_security 에서만 켠다)
+# 카카오 길찾기 키도 비운다: load_dotenv 는 이미 있는 환경변수를 덮지 않으므로 키가 있는 PC 에서도 실제 API 를 안 부른다
+os.environ["KAKAO_REST_API_KEY"] = ""
 # 계약 테스트는 LLM 없이도 같은 결과가 나와야 하므로 규칙 기반으로 고정 (LLM 품질은 별도 평가)
 os.environ.setdefault("TRIAGE_BACKEND", "rule")
 
 import pytest  # noqa: E402
 
 from egen import store  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def block_kakao_network(monkeypatch):
+    """안전망: 실제 카카오 호스트로 나가는 requests 를 막고, 시도가 있었으면 테스트를 실패시킨다."""
+    import requests.adapters
+    from urllib.parse import urlparse
+
+    hits = []
+    send = requests.adapters.HTTPAdapter.send
+
+    def guarded(self, request, *args, **kwargs):
+        if "kakaomobility" in (urlparse(request.url).hostname or ""):
+            hits.append(request.url)
+            raise RuntimeError("테스트에서 실제 카카오 API 호출 금지")
+        return send(self, request, *args, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", guarded)
+    yield
+    assert not hits, f"실제 카카오 API 호출 시도: {hits}"
 
 
 def _egen_dtm(dt) -> str:

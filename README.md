@@ -111,6 +111,9 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 .venv/Scripts/python.exe -m preprocessing.label_set --refresh   # DB 없이 시트를 지금 형식으로 다시 쓰기 (답·검수 O 유지, 게시 시간 갱신·정렬)
 .venv/Scripts/python.exe -m preprocessing.label_set --audit     # 검수 진행 상황 + 무작위 표본 기준 AI 정답 오류율(95% 구간)
 
+# 카카오 길찾기 ETA 확인 (.env 의 KAKAO_REST_API_KEY. 키가 없거나 API 가 안 되면 추천은 직선거리 추정으로 자동 대체)
+.venv/Scripts/python.exe -m scripts.try_eta --probe-max   # 가까운 30곳의 API ETA·추정 ETA·비율, 지연, 목적지 최대 개수
+
 # 서버 (같은 와이파이의 폰에서 접속하려면 --host 0.0.0.0)
 .venv/Scripts/python.exe -m uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
 ```
