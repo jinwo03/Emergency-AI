@@ -97,3 +97,18 @@ def test_downgraded_hospital_kept_with_half_acceptance():
     assert order[0] == 0                             # B 가 40분이면 A(32분)가 1순위
     s = ev.score(c, order)
     assert s["top1_downgraded"] and s["top1_blocked_known"]
+
+
+def test_profiles_follow_triage_internal_medicine():
+    for name in ("성인 복통", "뇌경색 의심", "심근경색 의심", "소아 발열", "성인 골절"):
+        assert "내과" in sim.PROFILE_INPUTS[name][0]
+    assert "내과" not in sim.PROFILE_INPUTS["눈 외상"][0]
+
+
+def test_broad_department_block_is_difficult_now_but_not_blocked_at_arrival():
+    w = world_with_message("[혈액내과]신환수용불가", [["", "혈액·종양내과", "", "", "", "불가", ""]])
+    name = "성인 복통"
+    patient, direct = sim.PROFILES[name], ev.DIRECT[name]
+    assert w.msg_status("H1", T0, patient, T0) == "불가"                        # 넓힌 진료과로는 걸림
+    assert w.msg_status("H1", T0, patient, T0, direct, ev.AGE[name]) == "어려움"  # 서버: 낮춤
+    assert w.msg_status("H1", T0, ev.truth_patient(name), T0) == "가능"          # 정답: 넓히지 않은 환자

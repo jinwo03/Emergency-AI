@@ -9,7 +9,10 @@
 요청 시점 메시지 판정은 서버 안전 필터와 같은 함수(safety_filter.judge)라서 넓은 진료과로만 걸렸거나
 나이 기준 밖인 불가는 '어려움'(메시지 위험 0.5)으로 낮춘다. 환자 나이는 AGE (유형별 대표 나이).
 서버 랭킹과 다른 점: 메시지 줄은 전처리된 결과(message_targets)를 쓴다.
-도착 시점 정답은 문구를 그대로 맞춘다 (나이 기준 밖이어도 불가로 센다. 보수적인 쪽).
+도착 시점 정답은 진료과를 넓히지 않은 환자(truth_patient)로 문구를 맞춘다.
+- 넓은 진료과: 증상 분석의 '내과'는 세부 내과 전부로 넓혀 대조하지만, 정답에서는 '내과'라고 적힌 메시지만 맞는다.
+  예) 복통 환자 ↔ [혈액내과] 불가: 요청 시점에는 어려움(위험 0.5), 정답은 수용 가능.
+- 나이 기준: 정답도 문구 그대로라 기준 밖이어도 불가로 센다 (보수적인 쪽).
 
 방식
 - distance:  거리순 (NDCG 목표의 기준)
@@ -58,6 +61,12 @@ KTAS = {"성인 복통": 3, "뇌경색 의심": 2, "심근경색 의심": 2, "�
 AGE = {"성인 복통": 45, "뇌경색 의심": 70, "심근경색 의심": 60, "소아 발열": 5, "성인 골절": 45, "눈 외상": 45,
        "임신 중 복통": 30}
 DIRECT = {name: safety_filter.direct_patient(*args) for name, args in sim.PROFILE_INPUTS.items()}
+
+
+def truth_patient(profile: str) -> Patient:
+    """도착 시점 정답에 쓰는 환자: 진료과를 넓히지 않는다."""
+    return DIRECT[profile]
+
 GROUP_SIZE = 5
 GROUP_RADIUS_KM = 1.0
 
@@ -67,7 +76,8 @@ GROUP_RADIUS_KM = 1.0
 def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, at: pd.Timestamp,
                     direct: Patient | None = None, age: int | None = None) -> pd.DataFrame:
     """가까운 CANDIDATE_POOL 곳의 요청 시점 정보(병상·메시지·예측)와 도착 시점 정답.
-    msg_now 는 서버 안전 필터 판정(direct 를 주면 어려움으로 낮추기 포함), msg_now_raw 는 문구 그대로."""
+    msg_now 는 서버 안전 필터 판정(direct 를 주면 어려움으로 낮추기 포함), msg_now_raw 는 문구 그대로.
+    정답(blocked_true)은 direct 가 있으면 그 환자(넓히지 않은 진료과)로 맞춘다."""
     h = world.hospitals
     d = sim.km(lat, lon, h["lat"].to_numpy(), h["lon"].to_numpy())
     c = pd.DataFrame({"hpid": h.index, "km": d}).nsmallest(ranking.CANDIDATE_POOL, "km").reset_index(drop=True)
@@ -82,7 +92,7 @@ def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, 
         p_full = (p_full_at(1.0 if beds_now <= 0 else 0.0, p30, p60, r.eta) if predicted
                   else ranking._estimated_p_full(None if np.isnan(beds_now) else beds_now))
         beds_true = world.beds(r.hpid, arrive)
-        msg_true = world.msg_status(r.hpid, arrive, patient, arrive)
+        msg_true = world.msg_status(r.hpid, arrive, direct or patient, arrive)
         msg_raw = world.msg_status(r.hpid, at, patient, arrive)
         msg_now = (world.msg_status(r.hpid, at, patient, arrive, direct, age)
                    if direct is not None and msg_raw in sim.BLOCKED else msg_raw)
