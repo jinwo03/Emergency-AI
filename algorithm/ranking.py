@@ -5,6 +5,7 @@
    점수 계산 전에 거르므로 확률이 아무리 높아도 다시 들어오지 않는다.
 3. 수용 확률(algorithm.acceptance): 도착 시점 만실 확률 p_full 로
    accept_prob = (1 - p_full) × (1 - 메시지 위험). 메시지 위험은 '어려움'만 0.5 (나머지는 이미 빠짐).
+   도착 시간은 algorithm.eta: 카카오 길찾기 실제 주행 시간, 안 되면 직선거리 추정(estimate_eta_min)으로 대체.
 4. 순위: 비용 = 도착 시간(분) + PENALTY_MIN × (1 - accept_prob) 이 작은 순.
    PENALTY_MIN 은 거절당했을 때 잃는 시간이다. 최종 재생 평가(forecast.evaluate_ranking)에서 30·60 을 비교해 60 을 쓴다.
    NDCG@5 는 같고, 1순위가 도착 시 만실인 비율이 0.23% → 0.13% 로 줄며 도착 시간은 +0.03분.
@@ -31,6 +32,7 @@ import math
 from datetime import datetime, timedelta
 
 from algorithm import acceptance, safety_filter
+from algorithm import eta as road_eta
 from algorithm.errors import DataUnavailableError
 from algorithm.explain import explain
 from contracts.schemas import RankedHospital, RecommendationMode, RecommendationResult
@@ -40,7 +42,7 @@ log = logging.getLogger(__name__)
 
 CANDIDATE_POOL = 30          # 가까운 순으로 이만큼 뽑은 뒤 정렬
 ROAD_FACTOR = 1.3            # 직선거리 → 도로거리 보정
-AVG_SPEED_KMH = 40           # 임시 ETA 가정. TODO: 지도 API(카카오/OSRM) ETA 로 교체
+AVG_SPEED_KMH = 40           # 추정 ETA 가정. 추천은 algorithm.eta(카카오 길찾기)를 쓰고 안 될 때만 이 추정. 재생 평가는 이 추정
 PENALTY_MIN = 60
 MESSAGE_RISK = {"어려움": 0.5}
 MIN_PREDICTED_RATIO = 0.5    # 후보 중 이 비율 이상을 예측해야 mode=ai
@@ -114,7 +116,7 @@ def rank_hospitals(
 
     # 1·2. 안전 필터: 도착 시각 기준으로 판정 (시간 조건이 있는 메시지 때문)
     dist = {s["hpid"]: haversine_km(lat, lon, s["lat"], s["lon"]) for s in nearest}
-    eta = {h: estimate_eta_min(d) for h, d in dist.items()}
+    eta = {h: e.minutes for h, e in road_eta.eta_minutes(lat, lon, nearest, now).items()}
     local_now = now.replace(tzinfo=None)
     verdicts = safety_filter.verdicts(message_rows, departments, conditions, patient_conditions,
                                       {h: local_now + timedelta(minutes=m) for h, m in eta.items()}, age=age)
