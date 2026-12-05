@@ -173,3 +173,31 @@ def test_holiday_block_applies_on_christmas(tmp_path, monkeypatch):
     eve = safety_filter.verdicts(rows, ["외과"], [], ["성인"], {"H1": datetime(2026, 12, 24, 14)})
     assert xmas["H1"].excluded
     assert "H1" not in eve
+
+
+ENDOSCOPY_LINES = [["", "전체", "Y0081", "", "", "불가", ""]]
+
+
+def _judge_related(lines, departments, patient_conditions, age=None):
+    patient = safety_filter.patient_of(departments, [], patient_conditions)
+    direct = safety_filter.direct_patient(departments, [], patient_conditions)
+    related = safety_filter.related_patient(patient, direct, patient_conditions, age)
+    return safety_filter.judge(lines, patient, direct, AT, "", age, related=related)[0]
+
+
+def test_related_disease_block_downgrades_to_difficult():
+    # "배가 아파요" → 소화기내과·내과, 질환 코드 없음. 위장관 응급내시경(성인) 불가 병원은 어려움
+    assert _judge_related(ENDOSCOPY_LINES, ["소화기내과", "내과"], ["성인"], age=45) == "어려움"
+
+
+def test_related_disease_ignores_unrelated_department_and_age():
+    assert _judge_related(ENDOSCOPY_LINES, ["정형외과"], ["성인"]) == "가능"
+    assert _judge_related(ENDOSCOPY_LINES, ["내과"], ["성인"]) == "가능"          # 넓은 진료과로는 보지 않는다
+    assert _judge_related(ENDOSCOPY_LINES, ["소화기내과"], ["소아"], age=5) == "가능"   # 성인 내시경은 소아와 무관
+
+
+def test_related_disease_does_not_soften_real_code_block():
+    patient = safety_filter.patient_of(["소화기내과"], ["Y0081"], ["성인"])
+    direct = safety_filter.direct_patient(["소화기내과"], ["Y0081"], ["성인"])
+    related = safety_filter.related_patient(patient, direct, ["성인"], 45)
+    assert safety_filter.judge(ENDOSCOPY_LINES, patient, direct, AT, "", 45, related=related)[0] == "불가"

@@ -140,3 +140,12 @@ def test_crowding_does_not_override_large_gap(monkeypatch):
     fake_predictions(monkeypatch, {"A1100015": 0.9, "A1100010": 0.0, "A1100043": 0.0})
     _recommend("A1100010", 5)
     assert algorithm.rank_hospitals(LAT, LON, 4, ["외과"], [], 3).hospitals[0].hpid == "A1100010"
+
+
+def test_unpredicted_hospital_is_treated_as_unknown(monkeypatch):
+    # 병상 정보가 오래돼 예측이 없는 병원은 병상값과 상관없이 만실 확률 0.5 로 본다:
+    # 확률 높은 병원들보다 뒤, 만실이 거의 확실한 병원보다는 앞
+    fake_predictions(monkeypatch, {"A1100015": 0.95, "A1100043": 0.0})
+    result = algorithm.rank_hospitals(LAT, LON, 3, ["외과"], [], 3)
+    assert [h.hpid for h in result.hospitals] == ["A1100043", "A1100010", "A1100015"]
+    assert result.hospitals[1].accept_prob is None

@@ -14,7 +14,9 @@
    보여주는 확률은 DISPLAY_MAX_PROB 로 자른다 (보정 전 모델이 100% 를 말하지 않게). 순위는 자르기 전 값으로 정한다.
 
 mode=ai: 모델이 있고 병상 수집이 최근(acceptance.FRESH_MIN 이내)이며 후보의 절반 이상을 예측했을 때.
-예측이 없는 병원은 비용 계산에만 지금 병상으로 추정한 값을 쓰고(병상 모름 0.5) accept_prob 는 비워 둔다.
+예측이 없는 병원(병상 정보가 오래됐거나 비정상)은 만실 확률을 모름(UNKNOWN_P_FULL 0.5)으로 보고 비용을 매기며
+accept_prob 는 비워 둔다. 오래된 병상값이 '여유'로 보여도 믿지 않는다 (예전에는 그 값으로 추정해 앞 순위에 오기도 했다).
+비용이 약 30분 늘어 보통은 예측이 있는 병원들 뒤로 가지만, 만실이 거의 확실한 병원보다는 앞에 온다.
 조건이 안 되면 mode=fallback: 병상 있는 곳 거리순, 경고 문구.
 
 쏠림 방지: 우리 앱이 최근 CROWD_WINDOW_MIN 분 동안 그 병원을 1순위로 추천한 수 ÷ 지금 가용 병상(최소 1) = 부하.
@@ -135,7 +137,7 @@ def rank_hospitals(
 
     def accept_prob(s) -> float:
         h = s["hpid"]
-        p_full = preds[h].p_full if h in preds else _estimated_p_full(s["hvec"])
+        p_full = preds[h].p_full if h in preds else UNKNOWN_P_FULL   # 예측이 없으면 병상값을 믿지 않는다
         return (1 - p_full) * (1 - message_risk(h))
 
     def crowd_min(s) -> float:

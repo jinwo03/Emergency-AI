@@ -4,6 +4,7 @@
 - DEPARTMENTS: E-Gen 응급 메시지 진료과(trtPrtCodMag) 중 실제 진료과. 추천 요청의 departments 와 '진료과' 칸이 이 이름을 쓴다.
   정답 시트에서는 진료과와 상관없이 응급실 전체를 뜻하는 ALL_DEPARTMENTS 도 쓴다.
 - PATIENT_CONDITIONS: 진료과·질환 코드로 나타낼 수 없는 환자 조건. 정답 시트의 '조건' 칸.
+- RELATED_DISEASE_CODES: 진료과 → 그 과 환자에게 필요할 수 있는 질환 코드 (안전 필터의 '관련 질환' 판정용).
 """
 
 DISEASE_CODES = {
@@ -58,6 +59,41 @@ def message_departments(departments) -> frozenset[str]:
     for d in departments:
         out.update(TRIAGE_ONLY_DEPARTMENTS.get(d, []))
     return frozenset(out)
+
+# 진료과 → 그 과 환자에게 필요할 수 있는 질환 코드.
+# 증상 분석이 질환 코드를 못 붙여도 (예: "배가 아파요" → 소화기내과, 코드 없음) 이 코드가 막힌 병원은
+# 안전 필터가 '어려움'으로 낮춘다. 그 과의 대표 응급 시술만 넣는다 (예: 소아청소년과·정형외과는 넣지 않음:
+# 열나는 아이나 골절 환자를 소아 내시경·수지접합 불가로 낮추면 너무 넓다). '내과'는 넓은 진료과라 넣지 않는다.
+RELATED_DISEASE_CODES = {
+    "소화기내과": ["Y0081", "Y0082", "Y0051", "Y0052"],
+    "외과": ["Y0051", "Y0052", "Y0060", "Y0070"],
+    "순환기내과": ["Y0010"],
+    "흉부외과": ["Y0041", "Y0042"],
+    "심장혈관흉부외과": ["Y0041", "Y0042"],
+    "신경과": ["Y0020"],
+    "신경외과": ["Y0031", "Y0032"],
+    "산부인과": ["Y0111", "Y0112", "Y0113"],
+    "호흡기내과": ["Y0091", "Y0092"],
+    "신장내과": ["Y0141", "Y0142"],
+    "정신건강의학과": ["Y0150"],
+    "안과": ["Y0160"],
+}
+CHILD_ONLY_CODES = {"Y0070", "Y0082", "Y0092", "Y0100", "Y0172"}   # 영유아·유아·저출생
+ADULT_ONLY_CODES = {"Y0081", "Y0091", "Y0171"}                      # (성인)
+
+
+def related_disease_codes(departments, patient_conditions=(), age: int | None = None) -> frozenset[str]:
+    """진료과에 관련된 질환 코드. 성인이면 영유아 코드를, 소아면 성인 코드를 뺀다 (모르면 둘 다)."""
+    conds = set(patient_conditions or [])
+    child = bool(conds & {"소아", "신생아"}) or (age is not None and age < 18)
+    adult = "성인" in conds or (age is not None and age >= 18)
+    out = {c for d in departments or [] for c in RELATED_DISEASE_CODES.get(d, [])}
+    if adult and not child:
+        out -= CHILD_ONLY_CODES
+    if child and not adult:
+        out -= ADULT_ONLY_CODES
+    return frozenset(out)
+
 
 PATIENT_CONDITIONS = {
     "소아": "18세 미만. 문구의 나이·체중 기준은 대상 칸에 남긴다",

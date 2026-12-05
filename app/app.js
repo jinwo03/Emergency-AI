@@ -600,7 +600,7 @@ async function fetchRecommendations(triageRes) {
     // 안전 필터용: 나이 기준('3개월 미만 불가')과 환자 조건('소아', '중증' 등)이 있어야 해당 메시지를 거른다
     age: Number.isNaN(ageVal) ? null : ageVal,
     patient_conditions: triageRes.patient_conditions || [],
-    limit: 5
+    limit: 10
   };
 
   const recRes = await apiFetch("/v1/recommendations", {
