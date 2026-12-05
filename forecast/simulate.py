@@ -112,9 +112,10 @@ class World:
         return float(self.hvec.at[s, h]) if s in self.slots else np.nan
 
     def msg_status(self, h: str, posted_at: pd.Timestamp, patient: Patient, at: pd.Timestamp,
-                   direct: Patient | None = None, age: int | None = None) -> str:
+                   direct: Patient | None = None, age: int | None = None, related: Patient | None = None) -> str:
         """posted_at 에 떠 있던 메시지로 본 시각 at 의 이 환자 상태. 가장 나쁜 메시지를 따른다.
         direct(safety_filter.direct_patient)를 주면 서버 안전 필터처럼 넓은 진료과·나이 기준 밖의 불가를 어려움으로 낮춘다.
+        related(safety_filter.related_patient)를 주면 진료과 관련 질환이 불가인 병원을 어려움으로 올린다 (direct 와 함께).
         안 주면 문구를 그대로 맞춘다 (도착 시점 정답)."""
         worst = "가능"
         order = safety_filter.SEVERITY
@@ -125,7 +126,7 @@ class World:
             if direct is None:
                 status = status_for(lines, patient, naive)[0]
             else:
-                status = safety_filter.judge(lines, patient, direct, naive, text, age)[0]
+                status = safety_filter.judge(lines, patient, direct, naive, text, age, related=related)[0]
             if order.index(status) > order.index(worst):
                 worst = status
         return worst
