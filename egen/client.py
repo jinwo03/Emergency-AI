@@ -65,6 +65,11 @@ def fetch_messages() -> list[dict]:
     return _fetch_all("getEmrrmSrsillDissMsgInqire")
 
 
+def fetch_disease_acceptance() -> list[dict]:
+    """중증질환자 수용가능정보: 병원별 MKioskTy1~28 = Y / 불가능 / 정보미제공 (algorithm.capability.DISEASE_ITEMS)."""
+    return _fetch_all("getSrsillDissAceptncPosblInfoInqire")
+
+
 def fetch_hospitals() -> list[dict]:
     """전국 응급의료기관 목록 (좌표 포함)."""
     return _fetch_all("getEgytListInfoInqire")

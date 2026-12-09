@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS messages (
     PRIMARY KEY (hpid, msg_type, sym_code, dept, msg, start_dtm)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_last_seen ON messages(last_seen);
+CREATE TABLE IF NOT EXISTS disease_acceptance (   -- 중증질환자 수용가능정보 (MKioskTy1~28). 바뀐 때만 한 행
+    hpid TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    raw TEXT NOT NULL,
+    PRIMARY KEY (hpid, first_seen)
+);
 CREATE TABLE IF NOT EXISTS collection_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at TEXT NOT NULL,
@@ -164,6 +170,32 @@ def save_bed_snapshots(conn: sqlite3.Connection, items: list[dict], seen_at: str
     return conn.total_changes - before
 
 
+def save_disease_acceptance(conn: sqlite3.Connection, items: list[dict], seen_at: str) -> int:
+    """병원별 질환 수용 가능 값(MKioskTy*)이 직전과 달라졌을 때만 추가. 추가된 행 수 반환."""
+    latest = {r["hpid"]: r["raw"] for r in conn.execute(
+        """SELECT d.hpid, d.raw FROM disease_acceptance d
+           WHERE d.first_seen = (SELECT MAX(first_seen) FROM disease_acceptance WHERE hpid = d.hpid)""")}
+    new = 0
+    for it in items:
+        if not it.get("hpid"):
+            continue
+        raw = json.dumps({k: v for k, v in sorted(it.items()) if k.startswith("MKioskTy")}, ensure_ascii=False)
+        if latest.get(it["hpid"]) != raw:
+            conn.execute("INSERT OR REPLACE INTO disease_acceptance VALUES (?,?,?)", (it["hpid"], seen_at, raw))
+            new += 1
+    return new
+
+
+def current_disease_acceptance(conn: sqlite3.Connection, fresh_since: str) -> dict[str, dict] | None:
+    """병원 → 최신 MKioskTy 값. 마지막 성공 수집이 fresh_since 보다 오래됐거나 수집한 적이 없으면 None (모름)."""
+    last = latest_success(conn, "acceptance")
+    if last is None or last < fresh_since:
+        return None
+    return {r["hpid"]: json.loads(r["raw"]) for r in conn.execute(
+        """SELECT d.hpid, d.raw FROM disease_acceptance d
+           WHERE d.first_seen = (SELECT MAX(first_seen) FROM disease_acceptance WHERE hpid = d.hpid)""")}
+
+
 def save_messages(conn: sqlite3.Connection, items: list[dict], seen_at: str) -> int:
     """메시지 upsert. 새로 등장한 메시지 수 반환."""
     new = 0
@@ -223,13 +255,16 @@ def latest_success(conn: sqlite3.Connection, kind: str) -> str | None:
 
 
 def current_hospital_states(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """좌표가 있고 병상 정보가 있는 기관의 최신 상태.
+    """좌표가 있고 병상 정보가 있는 기관의 최신 상태 (병상 수와 장비 가능 여부 Y/N/N1, algorithm.capability).
 
     CROSS JOIN 은 병원 → 병상 순서를 고정한다. 그냥 JOIN 이면 SQLite 가 병상 기록 전체를 훑어서
     수집 DB(병상 기록 255만 건)에서 40초 넘게 걸린다.
     """
     return conn.execute(
-        """SELECT h.hpid, h.name, h.address, h.tel, h.er_tel, h.lat, h.lon, b.hvidate, b.hvec
+        """SELECT h.hpid, h.name, h.address, h.tel, h.er_tel, h.lat, h.lon, b.hvidate, b.hvec,
+                  json_extract(b.raw, '$.hvctayn') AS hvctayn, json_extract(b.raw, '$.hvmriayn') AS hvmriayn,
+                  json_extract(b.raw, '$.hvangioayn') AS hvangioayn, json_extract(b.raw, '$.hvventiayn') AS hvventiayn,
+                  json_extract(b.raw, '$.hvcrrtayn') AS hvcrrtayn, json_extract(b.raw, '$.hvincuayn') AS hvincuayn
            FROM hospitals h
            CROSS JOIN bed_snapshots b
            WHERE h.lat IS NOT NULL AND h.lon IS NOT NULL AND b.hpid = h.hpid

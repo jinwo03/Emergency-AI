@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from algorithm import safety_filter
+from algorithm import capability, safety_filter
 from algorithm.acceptance import p_full_at
 from algorithm.message_match import Patient, status_for
 from algorithm.ranking import estimate_eta_min
@@ -58,6 +58,7 @@ PROFILE_INPUTS = {
     "임신 중 복통": (["산부인과"], ["Y0111"], ["성인", "임산부"]),
 }
 PROFILES = {name: Patient.of(*args) for name, args in PROFILE_INPUTS.items()}
+EQUIPMENT = sorted(capability.EQUIPMENT_FIELDS)   # 재생 평가에서 찾는 장비 (algorithm.capability)
 POLICIES = ["nearest", "nearest_beds_now", "nearest_beds_msg", "risk_only", "proposed"]
 
 
@@ -72,8 +73,9 @@ class World:
     """병상(지금·실제), 예측 확률, 메시지를 시각·병원으로 찾는다."""
 
     def __init__(self, processed: Path, models: Path, model: str = MODEL):
+        equip_cols = [f"{n}_available" for n in EQUIPMENT]
         grid = pd.read_parquet(processed / "beds_grid.parquet",
-                               columns=["hpid", "t", "hvec", "is_stale", "collection_gap", "hvec_suspect"])
+                               columns=["hpid", "t", "hvec", "is_stale", "collection_gap", "hvec_suspect", *equip_cols])
         hospitals = pd.read_parquet(processed / "hospitals_clean.parquet")
         hospitals = hospitals[~hospitals["exclude_candidate"]].reset_index(drop=True)
         grid = grid[grid["hpid"].isin(hospitals["hpid"])]
@@ -82,6 +84,10 @@ class World:
         self.hospitals = hospitals.set_index("hpid").loc[hvec.columns.intersection(hospitals["hpid"])]
         self.hvec = hvec[self.hospitals.index].ffill(limit=STALE_SLOTS)
         self.slots = self.hvec.index
+        # 장비 가능 여부 (algorithm.capability): 1=가능, 0=불가, NaN=모름. 병상과 같은 칸만 쓴다
+        self.equipment = {n: grid[ok].pivot(index="t", columns="hpid", values=f"{n}_available").astype(float)
+                          .reindex(index=self.slots, columns=self.hospitals.index).ffill(limit=STALE_SLOTS)
+                          for n in EQUIPMENT}
         self.preds = {}
         for horizon in (30, 60):
             p = pd.read_parquet(models / f"full_risk_predictions_{horizon}min.parquet", columns=["t", "hpid", model])
@@ -110,6 +116,15 @@ class World:
     def beds(self, h: str, at: pd.Timestamp) -> float:
         s = self.slot(at)
         return float(self.hvec.at[s, h]) if s in self.slots else np.nan
+
+    def equipment_at(self, h: str, at: pd.Timestamp) -> dict[str, bool | None]:
+        """장비 이름 → 가능 여부 (모르면 None)."""
+        s = self.slot(at)
+        out: dict[str, bool | None] = {}
+        for n, m in self.equipment.items():
+            v = m.at[s, h] if s in m.index else np.nan
+            out[n] = None if np.isnan(v) else bool(v)
+        return out
 
     def msg_status(self, h: str, posted_at: pd.Timestamp, patient: Patient, at: pd.Timestamp,
                    direct: Patient | None = None, age: int | None = None, related: Patient | None = None) -> str:

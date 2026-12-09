@@ -201,3 +201,63 @@ def test_related_disease_does_not_soften_real_code_block():
     direct = safety_filter.direct_patient(["소화기내과"], ["Y0081"], ["성인"])
     related = safety_filter.related_patient(patient, direct, ["성인"], 45)
     assert safety_filter.judge(ENDOSCOPY_LINES, patient, direct, AT, "", 45, related=related)[0] == "불가"
+
+
+def test_verdict_keeps_every_affecting_message():
+    rows = [
+        {"hpid": "H1", "msg_type": "응급", "sym_code": "Y000", "dept": "혈액·종양내과", "msg": "신환 수용불가"},
+        {"hpid": "H1", "msg_type": "응급", "sym_code": "Y000", "dept": "흉부외과", "msg": "흉부외과 진료 불가"},
+        {"hpid": "H1", "msg_type": "응급", "sym_code": "Y000", "dept": "피부과", "msg": "피부과 진료 불가"},
+    ]
+    out = safety_filter.verdicts(rows, ["내과", "흉부외과"], [], ["성인"], {"H1": datetime(2026, 11, 25, 14)})
+    assert out["H1"].excluded and out["H1"].message == "흉부외과 진료 불가"
+    assert out["H1"].messages == ("신환 수용불가", "흉부외과 진료 불가")
+
+
+# ---------- 특정 환자군·세부 분야·해석 없는 문구 ----------
+
+ALL_BLOCK = [["", "전체", "", "", "", "불가", ""]]
+
+
+def _judge(lines, departments, patient_conditions, text, interpreted=True):
+    patient = safety_filter.patient_of(departments, [], patient_conditions)
+    direct = safety_filter.direct_patient(departments, [], patient_conditions)
+    return safety_filter.judge(lines, patient, direct, AT, text, interpreted=interpreted)[0]
+
+
+@pytest.mark.parametrize("text, condition", [
+    ("음압격리실 사용중으로 적응증 환자 수용 불가", "격리 필요"),
+    ("DI, ROSC 환자 수용 불가", "중독"),
+    ("입원치료가 필요한 가스 중독 환자는 일시적으로 수용이 불가합니다.", "중독"),
+    ("본원 중환자실 부재로 ICU care 필요 환자 수용 불가능 합니다.", "중환자실 필요"),
+])
+def test_group_message_blocks_only_that_group(text, condition):
+    assert _judge(ALL_BLOCK, ["외과"], ["성인"], text) == "어려움"
+    assert _judge(ALL_BLOCK, ["외과"], ["성인", condition], text) == "불가"
+
+
+def test_subpart_message_downgrades_department_block():
+    lines = [["", "정형외과", "", "", "", "불가", ""]]
+    assert _judge(lines, ["정형외과"], ["성인", "외상"], "hip part 수용불가") == "어려움"
+    assert _judge(lines, ["정형외과"], ["성인", "외상"], "OS 의료진 부재로 수부파트 진료 및 수술 불가합니다.") == "어려움"
+    assert _judge(lines, ["정형외과"], ["성인", "외상"], "정형외과 진료 불가") == "불가"
+
+
+def test_scope_hint_ignored_when_line_already_has_condition_or_code():
+    with_cond = [["", "전체", "", "격리 필요", "", "불가", ""]]
+    with_code = [["", "전체", "Y0010", "", "", "불가", ""]]
+    assert _judge(with_cond, ["외과"], ["성인"], "음압격리실 사용중") == "가능"     # 줄이 맞지 않음
+    patient = safety_filter.patient_of(["순환기내과"], ["Y0010"], ["성인"])
+    direct = safety_filter.direct_patient(["순환기내과"], ["Y0010"], ["성인"])
+    assert safety_filter.judge(with_code, patient, direct, AT, "심근경색 혈관 시술 불가")[0] == "불가"
+
+
+def test_uninterpreted_time_message_is_difficult_not_excluded():
+    lines = [["", "외과", "", "", "항상", "불가", ""]]   # 단어 규칙은 시간을 못 읽어 '항상'
+    text = "외과 진료가능 시간 평일 07:00-19:00 / 주말 및 공휴일 진료 불가"
+    assert _judge(lines, ["외과"], ["성인"], text, interpreted=False) == "어려움"
+    assert _judge(lines, ["외과"], ["성인"], "외과 진료 불가", interpreted=False) == "불가"      # 시간 없는 문구는 그대로
+    assert _judge(lines, ["외과"], ["성인"], "외과 주말 진료 불가", interpreted=True) == "불가"  # 해석이 있으면 그대로
+    coded = [["", "전체", "Y0032", "", "항상", "불가", ""]]
+    patient = safety_filter.patient_of(["신경외과"], ["Y0032"], ["성인"])
+    assert safety_filter.judge(coded, patient, patient, AT, "불가능메세지등록", interpreted=False)[0] == "불가"

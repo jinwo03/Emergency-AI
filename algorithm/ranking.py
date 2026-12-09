@@ -9,6 +9,14 @@
 4. 순위: 비용 = 도착 시간(분) + PENALTY_MIN × (1 - accept_prob) 이 작은 순.
    PENALTY_MIN 은 거절당했을 때 잃는 시간이다. 최종 재생 평가(forecast.evaluate_ranking)에서 30·60 을 비교해 60 을 쓴다.
    NDCG@5 는 같고, 1순위가 도착 시 만실인 비율이 0.23% → 0.13% 로 줄며 도착 시간은 +0.03분.
+   중증도별 규칙 (severity_cost):
+   - 급한 환자(KTAS 1~2, URGENT_KTAS): '진료 가능'이 먼저다. 메시지·필요 장비(algorithm.capability)로 진료가
+     안 되면 PENALTY_MIN 을 그대로 물리고, 병상 만실 위험에는 URGENT_BED_PENALTY_MIN 만 물린다.
+     급한 환자는 응급실 병상이 차 있어도 소생실 등에서 받는 경우가 많다고 보고, 가깝고 진료되는 병원을 앞에 둔다.
+   - 경증(KTAS 4~5): 병상 여유가 먼저다. 만실 위험에 PENALTY_MIN, 그리고 가용 병상이 MARGIN_TARGET_BEDS 보다
+     적으면 최대 MARGIN_MAX_MIN 분을 더한다 (자리가 넉넉한 병원을 위해 조금 더 간다).
+   cost = 도착 + PENALTY_MIN × (1 - 진료 가능) + 병상 벌점 × 진료 가능 × p_full (+ 경증 여유 벌점).
+   병상 벌점이 PENALTY_MIN 이면 위의 비용 식과 같다.
 5. 설명(algorithm.explain): 모델 기여도(SHAP)를 넘겨 문장을 만든다. 순위는 바꾸지 않는다.
    만실 위험이 EXPLAIN_MIN_P_FULL 미만이면 기여도를 넘기지 않는다 (확률이 거의 1인데 '낮춘 요인'이 나오면 헷갈림).
    보여주는 확률은 DISPLAY_MAX_PROB 로 자른다 (보정 전 모델이 100% 를 말하지 않게). 순위는 자르기 전 값으로 정한다.
@@ -33,11 +41,11 @@ import logging
 import math
 from datetime import datetime, timedelta
 
-from algorithm import acceptance, safety_filter
+from algorithm import acceptance, capability, safety_filter
 from algorithm import eta as road_eta
 from algorithm.errors import DataUnavailableError
 from algorithm.explain import explain
-from contracts.schemas import RankedHospital, RecommendationMode, RecommendationResult
+from contracts.schemas import RankedHospital, RecommendationMode, RecommendationResult, accept_level
 from egen import store
 
 log = logging.getLogger(__name__)
@@ -54,6 +62,12 @@ EXPLAIN_MIN_P_FULL = 0.05
 CROWD_WINDOW_MIN = 30        # 추천받은 환자가 도착해 병상값에 반영되기 전까지로 잡은 시간
 CROWD_MAX_MIN = 5
 CROWD_KTAS = {3, 4, 5}
+ACCEPTANCE_FRESH_MIN = 30    # 질환 수용 가능 정보가 이보다 오래되면 쓰지 않는다 (capability.disease_factor)
+URGENT_KTAS = {1, 2}         # 진료 가능 우선 (KTAS 3 은 병상 벌점 PENALTY_MIN: 12/5 200건 평가에서 만실 도착 4.2% → 0%)
+MILD_KTAS = {4, 5}           # 병상 여유 우선
+URGENT_BED_PENALTY_MIN = 20  # 급한 환자의 만실 위험 벌점 (분)
+MARGIN_TARGET_BEDS = 5       # 경증: 이만큼 병상이 남아 있으면 여유 벌점 없음
+MARGIN_MAX_MIN = 10          # 경증: 병상 0 일 때 더하는 최대 분
 FALLBACK_WARNING = (
     "AI 예측 모델 준비 중입니다. 가용 병상이 있는 가까운 병원 순으로 보여드립니다. "
     "출발 전 병원에 전화로 수용 가능 여부를 확인하세요."
@@ -77,6 +91,32 @@ def estimate_eta_min(distance_km: float) -> int:
 
 def cost(eta_min: float, accept_prob: float, penalty: float = PENALTY_MIN) -> float:
     return eta_min + penalty * (1 - accept_prob)
+
+
+def margin_min(beds: int | float | None) -> float:
+    """경증 병상 여유 벌점: 가용 병상이 MARGIN_TARGET_BEDS 보다 적을수록 크다. 모르면 최대."""
+    if beds is None or beds != beds:   # None 또는 NaN
+        return float(MARGIN_MAX_MIN)
+    return MARGIN_MAX_MIN * max(0.0, 1 - max(beds, 0) / MARGIN_TARGET_BEDS)
+
+
+def severity_cost(eta_min: float, p_full: float, treat: float, ktas: int, beds: int | float | None,
+                  penalty: float = PENALTY_MIN, urgent_bed_penalty: float = URGENT_BED_PENALTY_MIN) -> float:
+    """중증도별 비용. treat = 진료 가능 정도 (메시지 위험·장비), p_full = 도착 시 만실 확률.
+    penalty·urgent_bed_penalty 는 재생 평가에서 값을 바꿔 비교할 때만 넘긴다."""
+    return sum(cost_parts(eta_min, p_full, treat, ktas, beds, penalty, urgent_bed_penalty).values())
+
+
+def cost_parts(eta_min: float, p_full: float, treat: float, ktas: int, beds: int | float | None,
+               penalty: float = PENALTY_MIN, urgent_bed_penalty: float = URGENT_BED_PENALTY_MIN) -> dict[str, float]:
+    """severity_cost 의 항목별 값 (분): 이동, 진료 불가 벌점, 만실 벌점, 병상 여유 벌점(경증만)."""
+    bed_penalty = urgent_bed_penalty if ktas in URGENT_KTAS else penalty
+    return {
+        "eta": float(eta_min),
+        "treat": penalty * (1 - treat),
+        "full": bed_penalty * treat * p_full,
+        "margin": margin_min(beds) if ktas in MILD_KTAS else 0.0,
+    }
 
 
 def _estimated_p_full(beds: int | None) -> float:
@@ -115,6 +155,7 @@ def rank_hospitals(
         notices = store.active_messages(conn, hpids)
         message_rows = store.active_message_rows(conn, hpids)
         recent = store.recent_recommendations(conn, store.iso(now - timedelta(minutes=CROWD_WINDOW_MIN)), hpids)
+        acceptance_raw = store.current_disease_acceptance(conn, store.iso(now - timedelta(minutes=ACCEPTANCE_FRESH_MIN)))
 
     # 1·2. 안전 필터: 도착 시각 기준으로 판정 (시간 조건이 있는 메시지 때문)
     dist = {s["hpid"]: haversine_km(lat, lon, s["lat"], s["lon"]) for s in nearest}
@@ -135,10 +176,21 @@ def rank_hospitals(
     def message_risk(h: str) -> float:
         return MESSAGE_RISK.get(verdicts.get(h, safety_filter.Verdict()).status, 0.0)
 
-    def accept_prob(s) -> float:
+    needed = capability.required(conditions, patient_conditions)
+    missing = {s["hpid"]: capability.missing(needed, capability.from_status(s)) for s in allowed}
+    disease = {s["hpid"]: capability.disease_factor(conditions, (acceptance_raw or {}).get(s["hpid"]),
+                                                    acceptance_raw is not None) for s in allowed}
+
+    def p_full_of(s) -> float:
         h = s["hpid"]
-        p_full = preds[h].p_full if h in preds else UNKNOWN_P_FULL   # 예측이 없으면 병상값을 믿지 않는다
-        return (1 - p_full) * (1 - message_risk(h))
+        return preds[h].p_full if h in preds else UNKNOWN_P_FULL   # 예측이 없으면 병상값을 믿지 않는다
+
+    def treat(s) -> float:
+        h = s["hpid"]
+        return (1 - message_risk(h)) * capability.factor(missing[h]) * disease[h][0]
+
+    def accept_prob(s) -> float:
+        return (1 - p_full_of(s)) * treat(s)
 
     def crowd_min(s) -> float:
         if ktas not in CROWD_KTAS:
@@ -147,15 +199,16 @@ def rank_hospitals(
 
     # 4. 순위
     if ai:
-        ordered = sorted(allowed, key=lambda s: (cost(eta[s["hpid"]], accept_prob(s)) + crowd_min(s), dist[s["hpid"]]))
+        ordered = sorted(allowed, key=lambda s: (severity_cost(eta[s["hpid"]], p_full_of(s), treat(s), ktas, s["hvec"])
+                                                 + crowd_min(s), dist[s["hpid"]]))
         top = preds.get(ordered[0]["hpid"])
         if top is None or top.confident is False:
             notes.append(LOW_CONFIDENCE_NOTE)
         mode, warning = RecommendationMode.ai, " ".join(notes) or None
     else:
-        def sort_key(s):
+        def sort_key(s):   # 병상 있는 곳 먼저, 그 안에서 이동 시간 + 진료 불가 벌점 (장비·질환 수용·메시지는 예측 없이도 유효)
             has_beds = s["hvec"] is not None and s["hvec"] > 0
-            return (not has_beds, dist[s["hpid"]])
+            return (not has_beds, eta[s["hpid"]] + PENALTY_MIN * (1 - treat(s)), dist[s["hpid"]])
         ordered = sorted(allowed, key=sort_key)
         mode, warning = RecommendationMode.fallback, " ".join([FALLBACK_WARNING, *notes])
 
@@ -176,10 +229,17 @@ def rank_hospitals(
             distance_km=round(dist[h], 2),
             eta_min=eta[h],
             accept_prob=shown,
+            accept_level=accept_level(shown),
             beds_available=s["hvec"],
             data_age_min=max(0, age_min),
-            notices=notices.get(h, []),
         )
+        item.notices, item.relevant_notices = split_notices(
+            notices.get(h, []), verdicts.get(h, safety_filter.Verdict()).messages,
+            [capability.notice(missing[h]), disease[h][1]])
+        if ai:
+            parts = cost_parts(eta[h], p_full_of(s), treat(s), ktas, s["hvec"])
+            parts["crowd"] = crowd_min(s)
+            item.cost = {k: round(v, 2) for k, v in parts.items()}
         risky = ai and h in preds and preds[h].p_full >= EXPLAIN_MIN_P_FULL
         contributions = preds[h].contributions if risky else None
         item.reason = explain(item, ktas, departments, conditions, contributions)
@@ -188,6 +248,16 @@ def rank_hospitals(
     if hospitals:
         _record(now, hospitals[0].hpid, ktas, lat, lon)
     return RecommendationResult(mode=mode, warning=warning, hospitals=hospitals)
+
+
+def split_notices(notices: list[str], affecting, own_notices) -> tuple[list[str], list[str]]:
+    """(환자 관련을 앞으로 옮긴 전체 알림, 환자 관련 알림).
+
+    notices 는 store.active_messages 형태('[질환명] 원문'), affecting 은 판정 메시지 원문이라 끝부분으로 맞춘다.
+    """
+    relevant = [n for n in notices if any(n == m or n.endswith("] " + m) for m in affecting)]
+    relevant[:0] = [n for n in own_notices if n]   # 서버가 만든 알림(필요 장비·질환 수용)이 맨 앞
+    return relevant + [n for n in notices if n not in relevant], relevant
 
 
 def crowd_load(recent: int, beds: int | None) -> float:

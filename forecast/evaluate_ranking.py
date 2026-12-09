@@ -52,7 +52,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from algorithm import ranking, safety_filter
+from algorithm import capability, ranking, safety_filter
 from algorithm.acceptance import p_full_at
 from algorithm.message_match import Patient
 from forecast import simulate as sim
@@ -68,6 +68,9 @@ AGE = {"성인 복통": 45, "뇌경색 의심": 70, "심근경색 의심": 60, "
 DIRECT = {name: safety_filter.direct_patient(*args) for name, args in sim.PROFILE_INPUTS.items()}
 RELATED = {name: safety_filter.related_patient(sim.PROFILES[name], DIRECT[name], args[2], AGE[name])
            for name, args in sim.PROFILE_INPUTS.items()}
+NEEDED = {name: capability.required(args[1], args[2]) for name, args in sim.PROFILE_INPUTS.items()}
+# 중증도×자리 평가 (--stratified): 가장 가까운 병원이 요청 시점에 만실(병상 0 이하)인지로 '자리 없음'
+STRATA = {("high", "full"): 80, ("high", "free"): 40, ("low", "free"): 30, ("low", "full"): 50}
 
 
 def truth_patient(profile: str) -> Patient:
@@ -82,10 +85,11 @@ GROUP_RADIUS_KM = 1.0
 
 def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, at: pd.Timestamp,
                     direct: Patient | None = None, age: int | None = None,
-                    related: Patient | None = None) -> pd.DataFrame:
+                    related: Patient | None = None, needed: frozenset = frozenset()) -> pd.DataFrame:
     """가까운 CANDIDATE_POOL 곳의 요청 시점 정보(병상·메시지·예측)와 도착 시점 정답.
     msg_now 는 서버 안전 필터 판정(direct 를 주면 어려움으로 낮추기 포함), msg_now_raw 는 문구 그대로.
     정답(blocked_true)은 direct 가 있으면 그 환자(넓히지 않은 진료과)로 맞춘다.
+    needed(필요 장비)를 주면 요청 시점 장비 불가(cap_missing_now)와 도착 시점 장비 가능(cap_ok_true)을 더한다.
     related 를 주면 요청 시점 판정에 관련 질환 올리기를 넣고, related_blocked_true(관련 질환까지 필요한 환자 기준 정답)를 더한다."""
     h = world.hospitals
     d = sim.km(lat, lon, h["lat"].to_numpy(), h["lon"].to_numpy())
@@ -116,6 +120,8 @@ def candidate_facts(world: sim.World, patient: Patient, lat: float, lon: float, 
             "beds_true": beds_true, "unknown": bool(np.isnan(beds_true)),
             "full_true": bool(not np.isnan(beds_true) and beds_true <= 0),
             "blocked_true": msg_true in sim.BLOCKED, "related_blocked_true": related_true,
+            "cap_missing_now": bool(needed and capability.missing(needed, world.equipment_at(r.hpid, at))),
+            "cap_ok_true": not (needed and capability.missing(needed, world.equipment_at(r.hpid, arrive))),
         })
     c = pd.concat([c, pd.DataFrame(rows)], axis=1)
     c["accept"] = ~c["unknown"] & ~c["full_true"] & ~c["blocked_true"]
@@ -134,16 +140,25 @@ def order_beds_now(c: pd.DataFrame) -> list[int]:
     return list(c.assign(nb=~has_beds).sort_values(["nb", "km"]).index)
 
 
-def order_ai(c: pd.DataFrame, penalty: float, ktas: int, recent: dict[str, int] | None = None) -> tuple[list[int], bool]:
-    """서버 랭킹과 같은 규칙. (순서, mode=ai 여부)."""
+def order_ai(c: pd.DataFrame, penalty: float, ktas: int, recent: dict[str, int] | None = None,
+             severity: bool = True, urgent_bed_penalty: float = ranking.URGENT_BED_PENALTY_MIN) -> tuple[list[int], bool]:
+    """서버 랭킹과 같은 규칙. (순서, mode=ai 여부).
+    severity=False 는 12/5 이전 규칙 (모든 중증도에 같은 비용, 장비 안 봄) — 비교용."""
     allowed = c[~c["msg_now"].isin(sim.BLOCKED)]
     if allowed.empty:
         allowed = c
     if allowed["predicted"].sum() < ranking.MIN_PREDICTED_RATIO * len(allowed):
         return order_beds_now(allowed), False
     risk = allowed["msg_now"].map(ranking.MESSAGE_RISK).fillna(0.0)
-    accept = (1 - allowed["p_full"]) * (1 - risk)
-    cost = allowed["eta"] + penalty * (1 - accept)
+    if severity:
+        cap_missing = allowed["cap_missing_now"] if "cap_missing_now" in allowed else pd.Series(False, allowed.index)
+        treat = (1 - risk) * np.where(cap_missing, capability.MISSING_FACTOR, 1.0)
+        cost = pd.Series([ranking.severity_cost(e, p, t, ktas, None if np.isnan(b) else b, penalty, urgent_bed_penalty)
+                          for e, p, t, b in zip(allowed["eta"], allowed["p_full"], treat, allowed["beds_now"])],
+                         index=allowed.index)
+    else:
+        accept = (1 - allowed["p_full"]) * (1 - risk)
+        cost = allowed["eta"] + penalty * (1 - accept)
     if recent and ktas in ranking.CROWD_KTAS:
         cost = cost + [ranking.CROWD_MAX_MIN * ranking.crowd_load(recent.get(h, 0), None if np.isnan(b) else int(b))
                        for h, b in zip(allowed["hpid"], allowed["beds_now"])]
@@ -173,20 +188,26 @@ def score(c: pd.DataFrame, order: list[int]) -> dict:
         "top1_downgraded": bool(top["msg_now_raw"] in sim.BLOCKED and top["msg_now"] not in sim.BLOCKED),
         "top1_blocked_later": bool(top["blocked_true"] and top["msg_now_raw"] not in sim.BLOCKED),
         "top1_related_blocked": bool(top.get("related_blocked_true", top["blocked_true"])),
+        "top1_treatable": bool(not top["blocked_true"] and top.get("cap_ok_true", True)),
+        "top1_cap_missing": bool(not top.get("cap_ok_true", True)),
+        "top1_beds_true": float(top["beds_true"]),
         "top1_unknown": bool(top["unknown"]),
         "top1_eta": int(top["eta"]),
         "top1_hpid": top["hpid"],
     }
 
 
-def evaluate(world: sim.World, patients: pd.DataFrame, penalties: list[float]) -> pd.DataFrame:
+def evaluate(world: sim.World, patients: pd.DataFrame, penalties: list[float], extra: tuple = ()) -> pd.DataFrame:
     rows = []
     for i, p in enumerate(patients.itertuples()):
         patient, ktas = sim.PROFILES[p.profile], KTAS[p.profile]
-        c = candidate_facts(world, patient, p.lat, p.lon, p.t, DIRECT[p.profile], AGE[p.profile], RELATED[p.profile])
-        base = {"patient": i, "profile": p.profile, "ktas": ktas}
+        c = candidate_facts(world, patient, p.lat, p.lon, p.t, DIRECT[p.profile], AGE[p.profile], RELATED[p.profile],
+                            NEEDED[p.profile])
+        base = {"patient": i, "profile": p.profile, "ktas": ktas, **{k: getattr(p, k) for k in extra if hasattr(p, k)}}
         rows.append({**base, "policy": "distance", "ai_mode": False, **score(c, order_distance(c))})
         rows.append({**base, "policy": "beds_now", "ai_mode": False, **score(c, order_beds_now(c))})
+        order, ai = order_ai(c, ranking.PENALTY_MIN, ktas, severity=False)
+        rows.append({**base, "policy": "ai_old", "ai_mode": ai, **score(c, order)})
         for pen in penalties:
             order, ai = order_ai(c, pen, ktas)
             rows.append({**base, "policy": f"ai_p{int(pen)}", "ai_mode": ai, **score(c, order)})
@@ -198,8 +219,10 @@ def evaluate(world: sim.World, patients: pd.DataFrame, penalties: list[float]) -
 def summarize(df: pd.DataFrame) -> dict:
     out = {"patients": len(df)}
     for k in ("ndcg5", "ndcg5_binary", "top3_hit", "top1_accept", "top1_full", "top1_blocked_known",
-              "top1_downgraded", "top1_blocked_later", "top1_related_blocked", "top1_unknown", "ai_mode"):
+              "top1_downgraded", "top1_blocked_later", "top1_related_blocked", "top1_unknown", "ai_mode",
+              "top1_treatable", "top1_cap_missing"):
         out[k] = round(float(df[k].astype(float).mean()), 4)
+    out["top1_beds_true_mean"] = round(float(df["top1_beds_true"].mean()), 2)   # 모르는 값(NaN)은 빼고
     out["top1_eta_mean"] = round(float(df["top1_eta"].mean()), 2)
     return out
 
@@ -239,8 +262,8 @@ def crowd_groups(world: sim.World, n_groups: int, penalty: float, seed: int) -> 
         for _ in range(GROUP_SIZE):
             r, th = GROUP_RADIUS_KM * np.sqrt(rng.random()), rng.random() * 2 * np.pi
             members.append((g.lat + r * np.cos(th) / 111.0, g.lon + r * np.sin(th) / (111.0 * np.cos(np.radians(g.lat)))))
-        facts = [candidate_facts(world, patient, la, lo, g.t, DIRECT[profile], AGE[profile], RELATED[profile])
-                 for la, lo in members]
+        facts = [candidate_facts(world, patient, la, lo, g.t, DIRECT[profile], AGE[profile], RELATED[profile],
+                                 NEEDED[profile]) for la, lo in members]
         for mode in res:
             taken: dict[str, int] = {}
             fails = 0
@@ -258,6 +281,34 @@ def crowd_groups(world: sim.World, n_groups: int, penalty: float, seed: int) -> 
             for mode, v in res.items()}
 
 
+def stratified_patients(world: sim.World, seed: int, pool: int = 20000) -> pd.DataFrame:
+    """중증도(KTAS 1~3 high / 4~5 low) × 가장 가까운 병원의 요청 시점 병상(0 이하 full / 초과 free)으로 STRATA 만큼 뽑는다.
+    병상 기록이 없으면 뺀다. 한 칸이 모자라면 있는 만큼만 쓴다 (보고서의 patients 로 확인)."""
+    cand = sim.sample_patients(world, pool, seed)
+    h = world.hospitals
+    lat, lon = h["lat"].to_numpy(), h["lon"].to_numpy()
+    sev, room = [], []
+    for p in cand.itertuples():
+        nearest = h.index[int(np.argmin(sim.km(p.lat, p.lon, lat, lon)))]
+        beds = world.beds(nearest, p.t)
+        sev.append("high" if KTAS[p.profile] <= 3 else "low")
+        room.append(None if np.isnan(beds) else ("full" if beds <= 0 else "free"))
+    cand = cand.assign(severity=sev, room=room).dropna(subset=["room"])
+    parts = [cand[(cand["severity"] == s) & (cand["room"] == r)].head(n) for (s, r), n in STRATA.items()]
+    return pd.concat(parts, ignore_index=True)
+
+
+def stratified_report(df: pd.DataFrame) -> dict:
+    """칸별·방식별 요약. 성공 = 급한 환자는 진료 가능(top1_treatable), 경증은 도착 시 병상 있음(top1_accept)."""
+    out = {}
+    for (s, r), part in df.groupby(["severity", "room"]):
+        key = f"{s}_{r}"
+        out[key] = {pol: summarize(g) for pol, g in part.groupby("policy")}
+        for pol, g in part.groupby("policy"):
+            out[key][pol]["success"] = round(float(g["top1_treatable" if s == "high" else "top1_accept"].mean()), 4)
+    return out
+
+
 def main() -> None:
     data = store.DEFAULT_DB.parent
     parser = argparse.ArgumentParser()
@@ -267,10 +318,41 @@ def main() -> None:
     parser.add_argument("--penalty", type=float, nargs="+", default=[30.0, 60.0])
     parser.add_argument("--groups", type=int, default=300)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--stratified", action="store_true",
+                        help="중증도×자리 200건 평가만 (결과: ranking_eval_stratified.json)")
+    parser.add_argument("--urgent-bed-penalty", type=float, nargs="+", default=[],
+                        help="--stratified 에서 급한 환자 병상 벌점을 바꿔 비교 (예: 10 20 40)")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
     world = sim.World(args.processed, args.models, model=COLUMN)
+    if args.stratified:
+        patients = stratified_patients(world, args.seed)
+        results = evaluate(world, patients, [ranking.PENALTY_MIN], extra=("severity", "room"))
+        extra_rows = []
+        for ubp in args.urgent_bed_penalty:   # 급한 환자 병상 벌점 민감도
+            for i, p in enumerate(patients.itertuples()):
+                if KTAS[p.profile] > 3:
+                    continue
+                c = candidate_facts(world, sim.PROFILES[p.profile], p.lat, p.lon, p.t, DIRECT[p.profile],
+                                    AGE[p.profile], RELATED[p.profile], NEEDED[p.profile])
+                order, ai = order_ai(c, ranking.PENALTY_MIN, KTAS[p.profile], urgent_bed_penalty=ubp)
+                extra_rows.append({"patient": i, "profile": p.profile, "ktas": KTAS[p.profile], "severity": p.severity,
+                                   "room": p.room, "policy": f"ai_urgent_bed{int(ubp)}", "ai_mode": ai, **score(c, order)})
+        results = pd.concat([results, pd.DataFrame(extra_rows)], ignore_index=True)
+        out = {"assumptions": {"strata": {f"{s}_{r}": n for (s, r), n in STRATA.items()}, "high_ktas": [1, 2, 3],
+                               "room": "가장 가까운 병원의 요청 시점 병상 0 이하 = full", "seed": args.seed,
+                               "urgent_bed_penalty": ranking.URGENT_BED_PENALTY_MIN,
+                               "margin": [ranking.MARGIN_TARGET_BEDS, ranking.MARGIN_MAX_MIN],
+                               "missing_equipment_factor": capability.MISSING_FACTOR,
+                               "needed_by_profile": {k: sorted(v) for k, v in NEEDED.items()},
+                               "patients_by_stratum": {f"{s}_{r}": int(n) for (s, r), n
+                                                       in patients.groupby(["severity", "room"]).size().items()}},
+               **stratified_report(results)}
+        path = args.models / "ranking_eval_stratified.json"
+        path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(path)
+        return
     patients = sim.sample_patients(world, args.patients, args.seed)
     results = evaluate(world, patients, args.penalty)
     results.to_parquet(args.models / "ranking_eval_results.parquet", index=False)

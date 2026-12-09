@@ -77,6 +77,18 @@ class RecommendationRequest(BaseModel):
     limit: int = Field(5, ge=1, le=20)
 
 
+ACCEPT_LEVELS = [(0.8, "높음"), (0.45, "보통"), (0.0, "낮음")]   # 어려움 알림(×0.5)·자리 있음 = 보통
+
+
+def accept_level(p: float | None) -> str | None:
+    """수용 가능성 등급. p = (1 - 도착 시 만실 확률) × 진료 가능 정도.
+    '어려움' 알림(×0.5)이면 자리가 있어도 보통, 필요 장비 불가(×0.1)면 낮음. 99%·98% 같은 의미 없는 숫자 차이를 감추고,
+    병상 데이터에 없는 거절 사유(전문의 부재 등)가 있어서 숫자를 그대로 믿지 않게 한다."""
+    if p is None:
+        return None
+    return next(name for cut, name in ACCEPT_LEVELS if p >= cut)
+
+
 class RankedHospital(BaseModel):
     rank: int = Field(..., ge=1)
     hpid: str = Field(..., examples=["A1100010"])
@@ -90,7 +102,13 @@ class RankedHospital(BaseModel):
     accept_prob: float | None = Field(None, ge=0, le=1, description="도착 시점 수용 확률. fallback 모드면 null")
     beds_available: int | None = Field(None, description="응급실 일반 가용 병상 수 (E-Gen hvec). 음수=과밀")
     data_age_min: int | None = Field(None, description="병상 정보가 몇 분 전 갱신됐는지 (Staleness)")
-    notices: list[str] = Field(default_factory=list, description="수용 곤란/주의 메시지")
+    accept_level: str | None = Field(None, description="수용 가능성 등급 높음/보통/낮음 (accept_prob 기준, contracts.schemas.accept_level). "
+                                                       "화면에는 숫자 대신 이것을 보인다. fallback 이면 null")
+    notices: list[str] = Field(default_factory=list, description="수용 곤란/주의 메시지. 이 환자에게 해당하는 것이 앞에 온다")
+    relevant_notices: list[str] = Field(default_factory=list,
+                                        description="notices 중 이 환자에게 해당하는 것 (필요 장비 불가, 진료 어려움 판정 메시지)")
+    cost: dict[str, float] | None = Field(None, description="순위 비용 내역 (분): eta 이동, treat 진료 불가 벌점, "
+                                                         "full 만실 벌점, margin 병상 여유 벌점, crowd 쏠림. 합이 작을수록 위. fallback 이면 null")
     reason: str | None = Field(None, description="추천 사유 (SHAP → LLM 자연어)")
 
 

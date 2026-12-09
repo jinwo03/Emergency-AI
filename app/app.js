@@ -179,8 +179,9 @@ function renderHospitalMarkers(hospitals) {
       iconAnchor: [15, 15]
     });
 
-    const probText = h.accept_prob !== null && h.accept_prob !== undefined
-      ? `수용 확률: <b>${Math.round(h.accept_prob * 100)}%</b>`
+    const level = acceptLevel(h);
+    const probText = level
+      ? `수용 가능성: <b>${level}</b>`
       : `가용 병상: <b>${h.beds_available}개</b>`;
 
     const marker = L.marker([hLat, hLon], { icon })
@@ -479,6 +480,13 @@ async function mockApiHandler(path, options = {}) {
   return {};
 }
 
+// 수용 가능성 등급: 서버가 준 accept_level (contracts.schemas.accept_level 과 같은 기준: 0.8 이상 높음, 0.45 이상 보통)
+function acceptLevel(h) {
+  if (h.accept_level) return h.accept_level;
+  if (h.accept_prob === null || h.accept_prob === undefined) return null;
+  return h.accept_prob >= 0.8 ? "높음" : h.accept_prob >= 0.45 ? "보통" : "낮음";
+}
+
 function getMockRecommendations(mode = "fallback") {
   const isAi = mode === "ai";
   return {
@@ -499,7 +507,7 @@ function getMockRecommendations(mode = "fallback") {
         data_age_min: 5,
         notices: ["[중증화상, 안과적 응급 수술] 불가능메세지등록"],
         reason: isAi
-          ? "도착 예상(6분 뒤) 수용 확률 87% · 현재 가용 병상 11개(+0.28) 및 짧은 이동시간(+0.19)이 긍정적으로 기여했습니다."
+          ? "도착 예상(6분 뒤) 수용 가능성 높음 · 현재 가용 병상 11개(+0.28) 및 짧은 이동시간(+0.19)이 긍정적으로 기여했습니다."
           : "직선거리 1.7km, 응급실 가용 병상 11개 (거리순 기본 추천)"
       },
       {
@@ -513,7 +521,7 @@ function getMockRecommendations(mode = "fallback") {
         data_age_min: 7,
         notices: [],
         reason: isAi
-          ? "도착 예상(9분 뒤) 수용 확률 74% · 순환기내과 수용 제한 공지가 없으며 최근 30분 병상 흐름이 안정적입니다."
+          ? "도착 예상(9분 뒤) 수용 가능성 보통 · 순환기내과 수용 제한 공지가 없으며 최근 30분 병상 흐름이 안정적입니다."
           : "직선거리 2.4km, 응급실 가용 병상 4개 (거리순 기본 추천)"
       },
       {
@@ -526,8 +534,9 @@ function getMockRecommendations(mode = "fallback") {
         beds_available: -15,
         data_age_min: 38,
         notices: ["[대동맥응급(복부) / 외과] 의료진 부족으로 수용 곤란"],
+        relevant_notices: ["[대동맥응급(복부) / 외과] 의료진 부족으로 수용 곤란"],
         reason: isAi
-          ? "도착 예상(18분 뒤) 수용 확률 21% · 현재 정원 초과 과밀(-15석) 및 정보 갱신 지연(38분 전)으로 후순위 배치되었습니다."
+          ? "도착 예상(18분 뒤) 수용 가능성 낮음 · 현재 정원 초과 과밀(-15석) 및 정보 갱신 지연(38분 전)으로 후순위 배치되었습니다."
           : "직선거리 5.1km, 현재 응급실 과밀 상태(-15석, 가용 병상 있는 병원 우선 정렬 후순위)"
       }
     ]
@@ -668,7 +677,7 @@ function renderRecommendations(recRes) {
     els.modeIndicator.innerHTML = `<span class="text-amber-700 font-semibold">가까운 순 (AI 예측 없음)</span>`;
   } else {
     els.fallbackWarningBanner.classList.add("hidden");
-    els.modeIndicator.innerHTML = `도착할 때 받아 줄 확률 순`;
+    els.modeIndicator.innerHTML = `진료 가능·수용 가능성·거리를 함께 본 순서`;
   }
 
   const hospitals = recRes.hospitals || [];
@@ -733,20 +742,21 @@ function buildHospitalCardHtml(h, mode) {
   // 순위 색: 지도 마커와 같다 (1 빨강, 2 주황, 3 파랑)
   const rankClass = h.rank === 1 ? "bg-alert" : h.rank === 2 ? "bg-orange-500" : h.rank === 3 ? "bg-primary" : "bg-slate-400";
 
-  // 도착 시점 수용 확률 (fallback 이면 null)
+  // 수용 가능성 등급 (fallback 이면 없음). 숫자(99% 등)는 보이지 않는다:
+  // 병상 데이터에 없는 거절 사유(전문의 부재 등)가 있어 숫자를 그대로 믿으면 안 되기 때문이다.
   let probHtml;
-  if (h.accept_prob !== null && h.accept_prob !== undefined) {
-    const pct = Math.round(h.accept_prob * 100);
-    const tone = pct >= 70 ? "text-call" : pct >= 40 ? "text-amber-600" : "text-alert";
+  const level = acceptLevel(h);
+  if (level) {
+    const tone = level === "높음" ? "text-call" : level === "보통" ? "text-amber-600" : "text-alert";
     probHtml = `
       <div class="shrink-0 text-right">
-        <div class="text-2xl font-extrabold leading-none ${tone}">${pct}%</div>
-        <div class="mt-1 text-[11px] text-muted">도착 시 수용 확률</div>
+        <div class="text-xl font-extrabold leading-none ${tone}">${level}</div>
+        <div class="mt-1 text-[11px] text-muted">수용 가능성</div>
       </div>`;
   } else {
     probHtml = `
       <div class="shrink-0 text-right">
-        <div class="text-sm font-bold text-muted">확률 없음</div>
+        <div class="text-sm font-bold text-muted">예측 없음</div>
         <div class="mt-1 text-[11px] text-muted">가까운 순 안내</div>
       </div>`;
   }
@@ -766,16 +776,29 @@ function buildHospitalCardHtml(h, mode) {
     : `<span class="px-2.5 py-1 rounded-full bg-page text-muted text-xs">${ageMin}분 전 갱신</span>`;
 
   // 병원이 올린 수용 곤란·주의 메시지
+  // relevant_notices: 이 환자에게 해당하는 알림(필요 장비 불가, 진료 어려움). 나머지는 흐리게 보인다.
   const notices = Array.isArray(h.notices) ? h.notices : [];
-  const noticesHtml = notices.length > 0
+  const relevant = Array.isArray(h.relevant_notices) ? h.relevant_notices : [];
+  const others = notices.filter((n) => !relevant.includes(n));
+  const relevantHtml = relevant.length > 0
     ? `
-      <div class="mt-3 rounded-2xl bg-red-50 p-3">
-        <div class="text-xs font-bold text-alert">병원 알림 ${notices.length}건</div>
-        <ul class="mt-1 space-y-0.5 text-xs text-red-900">
-          ${notices.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
+      <div class="mt-3 rounded-2xl bg-red-50 border border-red-200 p-3">
+        <div class="text-xs font-bold text-alert">이 환자에게 해당하는 알림 ${relevant.length}건</div>
+        <ul class="mt-1 space-y-0.5 text-sm font-semibold text-red-900">
+          ${relevant.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
         </ul>
       </div>`
     : "";
+  const othersHtml = others.length > 0
+    ? `
+      <details class="mt-2 rounded-2xl bg-page p-3">
+        <summary class="text-xs font-semibold text-muted cursor-pointer">그 밖의 병원 알림 ${others.length}건</summary>
+        <ul class="mt-1 space-y-0.5 text-xs text-muted">
+          ${others.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
+        </ul>
+      </details>`
+    : "";
+  const noticesHtml = relevantHtml + othersHtml;
 
   return `
     <article id="hosp-card-${escapeHtml(h.hpid)}" class="rounded-3xl bg-white border border-slate-100 shadow-sm p-4 transition">
@@ -786,7 +809,9 @@ function buildHospitalCardHtml(h, mode) {
           <div class="mt-0.5 flex gap-2 text-sm text-muted">
             <span class="font-semibold text-ink">${h.eta_min}분</span>
             <span>${h.distance_km}km</span>
-            ${notices.length ? `<span class="font-semibold text-alert">알림 ${notices.length}</span>` : ""}
+            ${relevant.length
+              ? `<span class="font-semibold text-alert">해당 알림 ${relevant.length}</span>`
+              : others.length ? `<span>알림 ${others.length}</span>` : ""}
           </div>
         </div>
         ${probHtml}

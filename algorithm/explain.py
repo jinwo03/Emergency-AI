@@ -4,9 +4,9 @@
 순위는 절대 바꾸지 않는다. 문장만 만든다.
 
 입력
-- 병원 정보 (RankedHospital): 도착 시간, 병상, 정보 갱신 시각, 수용 곤란 메시지, 수용 확률
+- 병원 정보 (RankedHospital): 도착 시간, 병상, 정보 갱신 시각, 수용 곤란 메시지, 수용 가능성(등급)
 - 환자 정보: KTAS, 필요 진료과, 의심 질환 코드
-- contributions (선택): B 모델의 SHAP 기여도 {피처 이름: 값}. 양수=수용 확률을 높임, 음수=낮춤
+- contributions (선택): B 모델의 SHAP 기여도 {피처 이름: 값}. 양수=수용 가능성을 높임, 음수=낮춤
 
 LLM 다듬기 (선택, 환경 변수 EXPLAIN_LLM=1)
 - 템플릿 문장을 Local LLM이 자연스럽게 고쳐 쓴다.
@@ -19,7 +19,7 @@ import re
 import requests
 
 from algorithm.egen_codes import EGEN_CONDITIONS
-from contracts.schemas import RankedHospital
+from contracts.schemas import RankedHospital, accept_level
 
 log = logging.getLogger(__name__)
 
@@ -80,13 +80,13 @@ def explain_template(
     parts = [f"예상 도착 {hospital.eta_min}분({hospital.distance_km:.1f}km), {_beds_text(hospital.beds_available)}"]
 
     if hospital.accept_prob is not None:
-        parts[0] += f", 도착 시점 수용 확률 {round(hospital.accept_prob * 100)}%"
+        parts[0] += f", 수용 가능성 {accept_level(hospital.accept_prob)}"
 
     if contributions:
         ups = sorted(((v, k) for k, v in contributions.items() if v > 0), reverse=True)[:2]
         downs = sorted((v, k) for k, v in contributions.items() if v < 0)[:1]
         if ups:
-            parts.append("확률을 높인 요인: " + ", ".join(_label(k) for _, k in ups))
+            parts.append("가능성을 높인 요인: " + ", ".join(_label(k) for _, k in ups))
         if downs:
             parts.append("낮춘 요인: " + ", ".join(_label(k) for _, k in downs))
 

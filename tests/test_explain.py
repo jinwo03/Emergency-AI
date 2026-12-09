@@ -20,7 +20,7 @@ def test_basic_facts():
 def test_shap_top_factors():
     s = ex.explain(_hospital(accept_prob=0.88), 3, ["외과"], [],
                    {"beds_available": 0.8, "data_age_min": 0.3, "hour": 0.1, "beds_trend": -0.4})
-    assert "수용 확률 88%" in s
+    assert "수용 가능성 높음" in s
     assert "높인 요인: 응급실 가용 병상, 정보 갱신 시각" in s
     assert "낮춘 요인: 최근 병상 변화" in s
     assert "시간대" not in s          # 상위 2개만
