@@ -487,6 +487,25 @@ function acceptLevel(h) {
   return h.accept_prob >= 0.8 ? "높음" : h.accept_prob >= 0.45 ? "보통" : "낮음";
 }
 
+// 순위 이유 한 줄: 서버 cost (분 단위 비용 내역, contracts.schemas.RankedHospital.cost) → "이동 8분 + 만실 위험 2분"
+// 합이 작을수록 위. 0.5분 미만 항목은 뺀다. fallback(cost 없음)이면 빈 문자열.
+const COST_LABELS = {
+  eta: "이동",
+  treat: "진료 어려움",
+  full: "만실 위험",
+  margin: "병상 여유 부족",
+  crowd: "다른 환자 몰림",
+};
+
+function costLine(h) {
+  const c = h.cost;
+  if (!c || typeof c !== "object") return "";
+  const parts = Object.keys(COST_LABELS)
+    .filter((k) => typeof c[k] === "number" && (k === "eta" || c[k] >= 0.5))
+    .map((k) => `${COST_LABELS[k]} ${Math.round(c[k])}분`);
+  return parts.join(" + ");
+}
+
 function getMockRecommendations(mode = "fallback") {
   const isAi = mode === "ai";
   return {
@@ -503,6 +522,7 @@ function getMockRecommendations(mode = "fallback") {
         distance_km: 1.75,
         eta_min: 6,
         accept_prob: isAi ? 0.87 : null,
+        cost: isAi ? { eta: 6, treat: 0, full: 0.4, margin: 0, crowd: 0 } : null,
         beds_available: 11,
         data_age_min: 5,
         notices: ["[중증화상, 안과적 응급 수술] 불가능메세지등록"],
@@ -517,6 +537,7 @@ function getMockRecommendations(mode = "fallback") {
         distance_km: 2.35,
         eta_min: 9,
         accept_prob: isAi ? 0.74 : null,
+        cost: isAi ? { eta: 9, treat: 0, full: 2.1, margin: 0, crowd: 1.2 } : null,
         beds_available: 4,
         data_age_min: 7,
         notices: [],
@@ -531,6 +552,7 @@ function getMockRecommendations(mode = "fallback") {
         distance_km: 5.12,
         eta_min: 18,
         accept_prob: isAi ? 0.21 : null,
+        cost: isAi ? { eta: 18, treat: 30, full: 9.5, margin: 0, crowd: 0 } : null,
         beds_available: -15,
         data_age_min: 38,
         notices: ["[대동맥응급(복부) / 외과] 의료진 부족으로 수용 곤란"],
@@ -799,6 +821,7 @@ function buildHospitalCardHtml(h, mode) {
       </details>`
     : "";
   const noticesHtml = relevantHtml + othersHtml;
+  const why = costLine(h);
 
   return `
     <article id="hosp-card-${escapeHtml(h.hpid)}" class="rounded-3xl bg-white border border-slate-100 shadow-sm p-4 transition">
@@ -816,6 +839,7 @@ function buildHospitalCardHtml(h, mode) {
         </div>
         ${probHtml}
       </div>
+      ${why ? `<p class="mt-2 text-xs text-muted" title="합이 작을수록 위 순위">순위 근거: ${escapeHtml(why)}</p>` : ""}
 
       <div class="card-detail">
         <div class="mt-3 flex flex-wrap gap-1.5">

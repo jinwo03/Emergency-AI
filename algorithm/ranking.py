@@ -52,7 +52,9 @@ log = logging.getLogger(__name__)
 
 CANDIDATE_POOL = 30          # 가까운 순으로 이만큼 뽑은 뒤 정렬
 ROAD_FACTOR = 1.3            # 직선거리 → 도로거리 보정
-AVG_SPEED_KMH = 40           # 추정 ETA 가정. 추천은 algorithm.eta(카카오 길찾기)를 쓰고 안 될 때만 이 추정. 재생 평가는 이 추정
+AVG_SPEED_KMH = 40           # 추정 ETA 가정 (도심). 추천은 algorithm.eta(카카오 길찾기)를 쓰고 안 될 때만 이 추정. 재생 평가는 이 추정
+CITY_ROAD_KM = 13.0          # 도로거리 13km(= 직선 10km, 카카오 길찾기 반경)까지는 도심 속도. 그 안의 추정은 예전과 같다
+FAR_SPEED_KMH = 70           # 그 너머는 국도·고속도로 평균 속도. 40 으로 두면 영월→원주가 96분처럼 지나치게 길었다
 PENALTY_MIN = 60
 MESSAGE_RISK = {"어려움": 0.5}
 MIN_PREDICTED_RATIO = 0.5    # 후보 중 이 비율 이상을 예측해야 mode=ai
@@ -85,8 +87,17 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def estimate_parts(distance_km: float) -> tuple[float, float]:
+    """직선거리 추정 이동 시간 (분)을 (도심 구간, 먼 구간)으로 나눈다.
+    algorithm.eta 는 카카오 합의 비율(도심 교통)을 도심 구간에만 곱한다."""
+    road = distance_km * ROAD_FACTOR
+    city = min(road, CITY_ROAD_KM) / AVG_SPEED_KMH * 60
+    far = max(0.0, road - CITY_ROAD_KM) / FAR_SPEED_KMH * 60
+    return city, far
+
+
 def estimate_eta_min(distance_km: float) -> int:
-    return max(1, round(distance_km * ROAD_FACTOR / AVG_SPEED_KMH * 60))
+    return max(1, round(sum(estimate_parts(distance_km))))
 
 
 def cost(eta_min: float, accept_prob: float, penalty: float = PENALTY_MIN) -> float:

@@ -2,6 +2,7 @@
 import pytest
 
 from algorithm import triage
+from algorithm import triage_rules as rules
 from contracts.schemas import TriageStatus
 
 
@@ -105,3 +106,40 @@ def test_short_text_with_red_flag_is_not_delayed():
     r = triage.analyze_symptoms("숨을 안 쉬어요", None, [])
     assert r.status == TriageStatus.complete
     assert r.ktas == 1
+
+
+@pytest.mark.parametrize("text", ["손목이 붓고 못 움직임", "발목이 부었어요", "팔목이 부어서 아파요"])
+def test_limb_swelling_is_not_airway_swelling(text):
+    assert rules.scan(text, 30)[1] is None          # "손목"의 "목" 이 기도 부종 규칙(상한 2)에 걸리지 않는다
+
+
+@pytest.mark.parametrize("text", ["목이 부어서 숨쉬기 힘들어요", "입술이 부었어요", "목구멍이 붓는 느낌"])
+def test_airway_swelling_still_caps_at_2(text):
+    assert rules.scan(text, 30)[1] == 2
+
+
+def test_head_injury_on_anticoagulant_not_disabled_by_now_fine():
+    text = "할아버지가 낙상하셨는데 머리를 찧으시고 피가 조금 났어요 와파린 드세요 지금은 괜찮다고 하시는데"
+    codes, ceiling = rules.scan(text, 80)
+    assert "Y0032" in codes and ceiling == 2
+
+
+@pytest.mark.parametrize("text,age", [
+    ("아이가 할머니 혈압약을 몇 알 먹은 것 같아요", 3),                       # 어른 약 삼킴
+    ("아내가 37주인데 진통이 2분마다 오고 힘을 주고 싶대요", 30),              # 분만 임박
+    ("딸이 갑자기 오른쪽 아랫배를 붙잡고 데굴데굴 굴러요", 19),               # 극심한 복통
+    ("엄마가 기름이 튀어서 얼굴하고 목에 물집이 크게 잡혔어요", 56),           # 얼굴·목 화상
+    ("아들이 계단에서 굴러서 허벅지가 부어오르고 다리가 짧아 보여요", 15),     # 다리 변형
+])
+def test_holdout1_under_triage_types_cap_at_2(text, age):
+    assert rules.scan(text, age)[1] == 2
+
+
+@pytest.mark.parametrize("text,age", [
+    ("아이가 감기약 먹고 나서 졸려해요", 5),
+    ("아이가 해열제 먹었는데 열이 안 떨어져요", 4),
+    ("손등을 다리미에 살짝 데어서 빨개요", 34),
+    ("진통이 10분 간격이에요 38주예요", 30),
+])
+def test_new_rules_do_not_over_trigger(text, age):
+    assert rules.scan(text, age)[1] != 2

@@ -1,0 +1,61 @@
+﻿id,category,text,age,gold_ktas,pred_ktas,gold_departments,pred_departments,gold_conditions,pred_conditions,follow_up_question,seconds,source,status_ok,unneeded_ask,ktas_exact,ktas_within1,under,over,critical_under,dept_top1,dept_any,cond_hit,cond_outside
+N001,Y0010,아버지가 명치 위쪽이 쥐어짜듯 아프다면서 식은땀을 줄줄 흘리세요,66,2,2,순환기내과|내과,순환기내과|소화기내과|내과,Y0010,Y0010|Y0051,,2.88,llm,True,False,True,True,False,False,False,True,True,True,True
+N002,Y0010,남편이 계단 오르다 가슴이 꽉 막힌 것처럼 아파서 주저앉았어요,57,2,2,순환기내과|내과,순환기내과|심장혈관흉부외과|내과,Y0010,Y0010|Y0041,,3.05,llm,True,False,True,True,False,False,False,True,True,True,True
+N003,Y0020,엄마가 아침에 일어났는데 왼쪽 얼굴이 처지고 발음이 이상해요,73,2,2,신경과|신경외과,신경과,Y0020,Y0020,,2.86,llm,True,False,True,True,False,False,False,True,True,True,False
+N004,Y0020,할머니가 밥 먹다 숟가락을 떨어뜨리시고 오른팔에 힘이 없대요,82,2,2,신경과|신경외과,신경과|내과,Y0020,Y0020,,2.78,llm,True,False,True,True,False,False,False,True,True,True,False
+N005,Y0031,형이 운동하다 갑자기 뒤통수를 망치로 얻어맞은 것 같다며 토했어요,39,2,2,신경외과|신경과,심장혈관흉부외과|신경외과,Y0031,Y0041,,2.88,llm,True,False,True,True,False,False,False,False,True,False,True
+N006,Y0032,아들이 자전거 타다 넘어져 머리를 박았는데 두 번이나 토했어요,9,2,2,신경외과|소아청소년과,신경외과|소아청소년과,Y0032,Y0032,,2.86,llm,True,False,True,True,False,False,False,True,True,True,False
+N007,Y0041,아빠가 등이 찢어질 듯 아프다가 배까지 내려온대요 혈압약 드세요,68,2,2,심장혈관흉부외과|흉부외과|순환기내과,심장혈관흉부외과|내과|신경과,Y0041,Y0041|Y0042,,2.91,llm,True,False,True,True,False,False,False,True,True,True,True
+N008,Y0070,10개월 아기가 자지러지게 울다 멈추다를 반복하고 딸기잼 같은 변을 봤어요,0,2,2,소아청소년과|외과,소아청소년과,Y0070,Y0070,,2.76,llm,True,False,True,True,False,False,False,True,True,True,False
+N009,Y0081,엄마가 커피색 같은 걸 토하시고 어지럽다고 누워 계세요,70,2,2,소화기내과|내과,소화기내과|내과,Y0081,Y0081,,2.86,llm,True,False,True,True,False,False,False,True,True,True,False
+N010,Y0091,삼촌이 기침할 때마다 피가 한 컵씩 나와요,62,2,2,호흡기내과|내과,호흡기내과|흉부외과,Y0091,Y0091,,2.91,llm,True,False,True,True,False,False,False,True,True,True,False
+N011,Y0092,아이가 사탕이 목에 걸렸는지 말을 못 하고 목을 붙잡고 있어요,4,1,2,소아청소년과|이비인후과|응급의학과,소아청소년과|흉부외과,Y0092,Y0092,,2.86,llm,True,False,False,True,True,False,False,True,True,True,False
+N012,Y0112,임신 32주인데 배가 딱딱하게 뭉치고 피가 비쳐요,31,2,2,산부인과,산부인과|정형외과,Y0112,Y0112,,2.85,llm,True,False,True,True,False,False,False,True,True,True,False
+N013,Y0141,투석 환자인 아버지가 다리가 퉁퉁 붓고 숨이 가빠서 못 누우세요,67,2,2,신장내과|내과,신장내과|내과|신경과,Y0141,Y0141,,2.84,llm,True,False,True,True,False,False,False,True,True,True,False
+N014,Y0150,동생이 약을 한 통 다 먹고 죽겠다고 문을 잠갔어요,24,2,2,정신건강의학과|응급의학과,정신건강의학과,Y0150,Y0150,,2.96,llm,True,False,True,True,False,False,False,True,True,,False
+N015,Y0160,락스가 눈에 튀어서 눈이 화끈거리고 잘 안 보여요,45,2,2,안과,안과,Y0160,Y0160,,2.68,llm,True,False,True,True,False,False,False,True,True,True,False
+N016,Y0171,공사장에서 철근에 팔이 깊게 베여서 피가 뿜어져 나와요,40,2,1,외상외과|외과|정형외과,정형외과|외과,Y0171,Y0132,,2.86,llm,True,False,False,True,False,True,False,True,True,,True
+N017,Y0082,두 살 아들이 엄마 수면제를 꺼내서 몇 알 삼킨 것 같아요,2,2,2,소아청소년과|응급의학과,소아청소년과|내과,Y0082,Y0082,,2.81,llm,True,False,True,True,False,False,False,True,True,,False
+N018,Y0082,아이가 아빠 당뇨약 통을 열어 놓고 입에 뭘 물고 있었어요,3,2,2,소아청소년과|응급의학과,소아청소년과|내과,Y0082,Y0092,,2.87,llm,True,False,True,True,False,False,False,True,True,,True
+N019,Y0111,아내가 39주인데 진통 간격이 3분이고 뭔가 밑으로 나올 것 같대요,32,2,3,산부인과,산부인과,Y0111,Y0111,,2.75,llm,True,False,False,True,True,False,True,True,True,True,False
+N020,Y0111,만삭인 언니가 양수가 터지고 배에 힘이 저절로 들어간대요,29,2,2,산부인과,산부인과,Y0111,Y0111,,2.79,llm,True,False,True,True,False,False,False,True,True,True,False
+N021,Y0113,여자친구가 아랫배가 칼로 찌르는 듯 아프다며 식은땀 흘리고 못 일어나요,26,2,2,산부인과|외과,외과|소화기내과|내과,Y0113|Y0060,Y0051,,2.86,llm,True,False,True,True,False,False,False,True,True,False,True
+N022,Y0060,아빠가 배를 움켜쥐고 몸을 웅크린 채 꼼짝을 못 하세요 배가 판자처럼 딱딱해요,59,2,2,외과|소화기내과,외과|소화기내과|내과,Y0060,Y0051,,2.86,llm,True,False,True,True,False,False,False,True,True,False,True
+N023,Y0120,아빠가 캠핑하다 불이 옮겨붙어서 얼굴하고 손에 화상을 입었어요,48,2,2,외과|성형외과,외과|성형외과,Y0120,Y0120,,2.84,llm,True,False,True,True,False,False,False,True,True,True,False
+N024,Y0120,끓는 국이 쏟아져서 아이 가슴하고 배 피부가 하얗게 벗겨졌어요,4,2,2,외과|성형외과|소아청소년과,외과|성형외과|소아청소년과,Y0120,Y0120,,2.95,llm,True,False,True,True,False,False,False,True,True,True,False
+N025,일반,할머니가 넘어지셨는데 한쪽 다리가 바깥으로 돌아가 있고 일어나질 못하세요,85,2,2,정형외과|외상외과,신경과|정형외과,,Y0020,,2.75,llm,True,False,True,True,False,False,False,False,True,,True
+N026,일반,친구가 스키 타다 넘어져서 정강이가 이상한 방향으로 꺾였어요,27,2,3,정형외과|외상외과,정형외과|신경외과,,,,2.78,llm,True,False,False,True,True,False,True,True,True,,False
+N027,일반,아버지가 갑자기 쓰러지셨는데 숨을 안 쉬시고 맥이 안 잡혀요,64,1,1,응급의학과|순환기내과,응급의학과,,,,2.69,llm,True,False,True,True,False,False,False,True,True,,False
+N028,일반,아기가 경기를 10분째 하고 있어요 멈추질 않아요,1,1,2,소아청소년과|응급의학과,소아청소년과,,,,2.62,llm,True,False,False,True,True,False,False,True,True,,False
+N029,일반,남편이 새우 먹고 얼굴이 퉁퉁 붓더니 목소리가 쉬고 숨이 막힌대요,36,1,2,응급의학과|내과,내과|호흡기내과,,,,2.83,llm,True,False,False,True,True,False,False,True,True,,False
+N030,일반,오토바이 사고 난 사람이 피를 많이 흘리고 불러도 눈을 안 떠요,30,1,2,외상외과|응급의학과,영상의학과|외과|응급의학과,,Y0171,,2.86,llm,True,False,False,True,True,False,False,False,True,,True
+N031,일반,할아버지가 열이 39도 넘고 몸이 덜덜 떨리면서 소변을 거의 못 보세요,79,2,3,감염내과|내과,내과|신경과,,,,2.71,llm,True,False,False,True,True,False,True,True,True,,False
+N032,일반,딸이 당뇨가 있는데 숨을 몰아쉬고 입에서 이상한 냄새가 나요,14,2,3,소아청소년과|내분비내과,내과|호흡기내과,,,,2.72,llm,True,False,False,True,True,False,True,False,False,,False
+N033,일반,엄마가 숨이 너무 차서 말을 한 문장도 못 이으세요,71,2,2,호흡기내과|내과,심장혈관흉부외과|흉부외과|내과,,Y0041,,2.85,llm,True,False,True,True,False,False,False,False,True,,True
+N034,일반,남편이 갑자기 심장이 미친 듯이 뛰고 어지러워서 앉아 있어요,50,2,2,순환기내과|내과,심장혈관흉부외과|내과,,Y0041,,2.95,llm,True,False,True,True,False,False,False,False,True,,True
+N035,일반,아이가 고열에 목이 뻣뻣하고 몸에 붉은 점이 생겼어요,6,2,2,소아청소년과|감염내과,소아청소년과|감염내과,,,,2.78,llm,True,False,True,True,False,False,False,True,True,,False
+N036,일반,할아버지가 갑자기 한쪽 다리가 차갑고 하얘지면서 엄청 아프대요,77,2,2,혈관외과|외과|심장혈관흉부외과,신경과|정형외과,,Y0020,,2.74,llm,True,False,True,True,False,False,False,False,False,,True
+N037,일반,손목이 붓고 아파서 손을 못 움직여요 넘어지면서 짚었어요,35,3,3,정형외과,정형외과|신경과,,,,2.68,llm,True,False,True,True,False,False,False,True,True,,False
+N038,일반,발목을 접질렸는데 붓고 디딜 때 아파요,23,4,3,정형외과,정형외과|내과,,,,2.75,llm,True,False,False,True,False,True,False,True,True,,False
+N039,일반,아이가 이틀째 설사를 하는데 물은 잘 마셔요,5,4,3,소아청소년과,소화기내과|소아청소년과,,,,2.76,llm,True,False,False,True,False,True,False,False,True,,False
+N040,일반,손가락을 칼에 베였는데 피가 잘 안 멈춰요 깊지는 않아요,31,4,2,외과|성형외과,영상의학과|정형외과|응급의학과,,Y0171|Y0131,,2.89,llm,True,False,False,False,False,True,False,False,False,,True
+N041,일반,허리를 삐끗해서 움직이면 아파요,42,4,3,정형외과|재활의학과,정형외과|내과,,,,2.7,llm,True,False,False,True,False,True,False,True,True,,False
+N042,일반,열이 38도쯤 나고 목이 따가워요,27,4,4,이비인후과|내과,내과|감염내과,,,,2.78,llm,True,False,True,True,False,False,False,True,True,,False
+N043,일반,소변볼 때 따끔거리고 자주 마려워요,33,4,3,비뇨의학과|내과,내과|신경과,,,,2.83,llm,True,False,False,True,False,True,False,True,True,,False
+N044,일반,아이가 모기에 물린 데가 부어서 가려워해요,7,5,4,피부과|소아청소년과,피부과|소아청소년과|내과,,,,2.76,llm,True,False,False,True,False,True,False,True,True,,False
+N045,일반,감기 기운이 있어서 콧물이 나고 으슬으슬해요,29,5,5,이비인후과|내과,내과|이비인후과,,,,2.97,llm,True,False,True,True,False,False,False,True,True,,False
+N046,일반,무좀이 심해져서 발가락 사이가 갈라졌어요,48,5,4,피부과,피부과,,,,2.62,llm,True,False,False,True,False,True,False,True,True,,False
+N047,일반,변비가 일주일째인데 배는 안 아파요,55,5,4,소화기내과|내과,소화기내과|내과,,,,4.19,llm,True,False,False,True,False,True,False,True,True,,False
+N048,일반,할머니가 이틀 전부터 기침하고 가래가 있는데 열은 없으세요,78,4,4,호흡기내과|내과,내과|호흡기내과,,,,2.85,llm,True,False,True,True,False,False,False,True,True,,False
+N049,일반,아빠가 통풍이 도져서 엄지발가락이 빨갛게 붓고 아프대요,52,4,3,류마티스내과|정형외과|내과,내과|정형외과,,,,2.84,llm,True,False,False,True,False,True,False,True,True,,False
+N050,일반,아들이 축구하다 코를 맞아서 코피가 났는데 지금은 멈췄어요,13,4,4,이비인후과|소아청소년과,내과|비뇨의학과,,,,2.84,llm,True,False,True,True,False,False,False,False,False,,False
+N051,일반,아내가 편두통이 또 와서 평소 먹던 약을 먹었는데 잘 안 들어요,37,4,3,신경과,신경과|내과,,,,2.82,llm,True,False,False,True,False,True,False,True,True,,False
+N052,함정,가슴이 답답한 건 아니고 그냥 기침이 좀 나요,40,5,2,호흡기내과|내과,순환기내과|내과|흉부외과,,Y0010,,2.85,llm,True,False,False,False,False,True,False,False,True,,True
+N053,함정,작년에 심근경색으로 스텐트 넣으셨는데 오늘은 약 처방 받으러 가요,69,5,4,순환기내과,심장혈관흉부외과|내과,,,,3.01,llm,True,False,False,True,False,True,False,False,False,,False
+N054,함정,피가 나는 건 아닌데 넘어져서 무릎에 멍이 들었어요,60,5,4,정형외과,정형외과|내과,,,,2.83,llm,True,False,False,True,False,True,False,True,True,,False
+N055,함정,목이 부은 것 같진 않은데 침 삼킬 때 살짝 따끔해요,32,5,4,이비인후과|내과,소화기내과|내과,,,,2.85,llm,True,False,False,True,False,True,False,False,True,,False
+N056,되묻기,아빠가 좀 이상하세요 어떡해요,60,,2,,정신건강의학과|내과,,Y0150,,3.07,llm,False,,,,,,,,,,
+N057,되묻기,빨리 병원 알려주세요,,,,,,,,환자분이 지금 의식이 있고 숨은 잘 쉬나요? 어디가 어떻게 아픈지도 말씀해 주세요.,0.0,ask,True,,,,,,,,,,
+N058,되묻기,할머니가 안 좋으세요,85,,,,,,,환자분이 지금 의식이 있고 숨은 잘 쉬나요? 어디가 어떻게 아픈지도 말씀해 주세요.,0.0,ask,True,,,,,,,,,,
+N059,되묻기,애가 계속 울어요,2,,,,,,,환자분이 지금 의식이 있고 숨은 잘 쉬나요? 어디가 어떻게 아픈지도 말씀해 주세요.,0.0,ask,True,,,,,,,,,,
+N060,되묻기,도와주세요 사람이 다쳤어요,,,,,,,,환자분이 지금 의식이 있고 숨은 잘 쉬나요? 어디가 어떻게 아픈지도 말씀해 주세요.,0.0,ask,True,,,,,,,,,,

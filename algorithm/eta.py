@@ -10,7 +10,8 @@
 일부 목적지만 실패할 때 (반경 10km 밖이면 그 route 만 result_code 304):
 추정식은 교통을 몰라 실제보다 체계적으로 짧다. 그대로 섞으면 추정치를 받은 병원이 부당하게 앞으로 온다.
 그래서 같은 요청의 성공분으로 합의 비율 Σ(API 분) / Σ(연속 추정 분) 을 구해 실패분의 추정에 곱한다
-(source=estimate_scaled). 합의 비율은 긴 이동에 가중치가 실려, 실패하는 먼 병원을 덜 과대추정한다.
+(source=estimate_scaled). 비율은 추정의 도심 구간(도로 13km 까지)에만 곱하고, 그 너머 국도·고속도로 구간은
+ranking.FAR_SPEED_KMH 추정을 그대로 더한다 (도심 정체 비율을 고속도로에까지 곱하면 먼 병원이 지나치게 늦게 나온다). 합의 비율은 긴 이동에 가중치가 실려, 실패하는 먼 병원을 덜 과대추정한다.
 직선 RATIO_MIN_KM 미만 성공분은 분모가 너무 작아 빼고, 남은 성공이 MIN_SUCCESS_FOR_SCALE 곳 미만이면
 그 요청은 전부 추정으로 한다 (몇 곳만 API 값이고 나머지가 짧은 추정인 상태가 가장 편향이 크다).
 
@@ -192,7 +193,7 @@ def _estimates(lat, lon, hospitals) -> dict[str, Eta]:
 
 def _eta_minutes(lat, lon, hospitals, now) -> dict[str, Eta]:
     global _backoff_until, _warned_no_key
-    from algorithm.ranking import AVG_SPEED_KMH, ROAD_FACTOR, area_of, estimate_eta_min, haversine_km
+    from algorithm.ranking import area_of, estimate_eta_min, estimate_parts, haversine_km
 
     if not hospitals:
         return {}
@@ -234,7 +235,8 @@ def _eta_minutes(lat, lon, hospitals, now) -> dict[str, Eta]:
 
     # 직선거리는 원래 입력 좌표 기준 (ranking 의 distance_km·추정과 같게)
     dist = {h["hpid"]: haversine_km(lat, lon, h["lat"], h["lon"]) for h in hospitals}
-    est_cont = {h: d * ROAD_FACTOR / AVG_SPEED_KMH * 60 for h, d in dist.items()}
+    parts = {h: estimate_parts(d) for h, d in dist.items()}   # (도심 분, 먼 구간 분)
+    est_cont = {h: p[0] for h, p in parts.items()}             # 합의 비율은 도심 구간에만
     ok = {h: s for h, s in seconds.items() if s is not None}
     failed = [h for h in hpids if seconds.get(h) is None]
 
@@ -245,7 +247,7 @@ def _eta_minutes(lat, lon, hospitals, now) -> dict[str, Eta]:
         if len(pool) >= MIN_SUCCESS_FOR_SCALE:
             ratio = sum(ok[h] / 60 for h in pool) / sum(est_cont[h] for h in pool)
             result = {h: Eta(to_minutes(ok[h]), "api") if h in ok
-                      else Eta(max(1, round(est_cont[h] * ratio)), "estimate_scaled") for h in hpids}
+                      else Eta(max(1, round(est_cont[h] * ratio + parts[h][1])), "estimate_scaled") for h in hpids}
         else:
             result = {h: Eta(estimate_eta_min(dist[h]), "estimate") for h in hpids}
 
