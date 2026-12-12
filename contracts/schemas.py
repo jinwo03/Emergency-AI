@@ -61,7 +61,7 @@ class TriageResponse(TriageResult):
 # ---------- 병원 추천 (POST /v1/recommendations) ----------
 
 class RecommendationMode(str, Enum):
-    ai = "ai"              # AI 랭킹 결과
+    ai = "ai"              # 비용 공식 순위 (만실 예측 사용)
     fallback = "fallback"  # 신뢰도 저하 → 거리순/가용병상순 베이스라인
 
 

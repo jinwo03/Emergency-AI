@@ -39,7 +39,7 @@ ETA 기반 응급실 수용 확률 예측 · 추천 시스템.
 1. `/v1/triage` 에 `{ "text": ..., "session_id": null }`
 2. `status == "need_more_info"` 면 `follow_up_question` 을 보여주고, 답변을 **같은 `session_id`** 로 다시 `/v1/triage`
 3. `status == "complete"` 면 받은 `ktas`, `departments`, `conditions`, `patient_conditions` + 환자 나이 `age` + 현재 위치로 `/v1/recommendations`
-4. `mode == "fallback"` 이면 `warning` 을 눈에 띄게 표시 (AI 순위가 아니라 거리/병상순)
+4. `mode == "fallback"` 이면 `warning` 을 눈에 띄게 표시 (비용 공식 순위가 아니라 거리/병상순)
 
 **공통 규칙**
 - 단위: 시간=분, 확률=0~1, 거리=km, 시각=ISO 8601 `+09:00`
@@ -99,9 +99,9 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 .venv/Scripts/python.exe -m forecast.conformal          # Conformal 만실 확률 상한 (alpha 0.1) 계산·저장 → 1순위 확신 낮음 경고
 .venv/Scripts/python.exe -m forecast.evaluate_ranking   # 최종 재생 평가: 실제 랭킹 규칙으로 NDCG@5·상위 3곳·KTAS 1~2 안전·쏠림. 결과: data/models/ranking_eval_report.json
 .venv/Scripts/python.exe -m forecast.simulate --patients 3000 --penalty 15 30 60   # 추천 방식 비교 (full_risk 먼저). 결과: data/models/simulation_report.json
-.venv/Scripts/python.exe -m preprocessing.score_parses --details scores.csv   # 정답 시트와 비교한 점수 (학습용·학습용 검수분·시험용·시험용 중복 제외)
-.venv/Scripts/python.exe -m preprocessing.score_parses --provisional   # 사람이 아직 안 채운 시험용은 임시 답(Claude 작성, data/labels/claude_provisional_test_answers_do_not_open.jsonl)으로 채점. 전처리도 사람 입력 전까지 이 임시 답을 씀
-.venv/Scripts/python.exe -m preprocessing.parse_local   # 로컬 Qwen(Ollama, 비용 없음)으로 시험용 문구 해석 → data/labels/local_parse_<모델>.jsonl. 채점: score_parses --provisional --pred <그 파일>
+.venv/Scripts/python.exe -m preprocessing.score_parses --details scores.csv   # 정답 시트와 비교한 점수 (학습용·학습용 검수분·시험용·시험용 중복 제외). 시험용 217개는 사람이 확정한 정답으로 채점
+.venv/Scripts/python.exe -m preprocessing.score_parses --provisional   # 시트에 사람 답이 없는 시험용 문구가 생기면 임시 답(Claude 작성)으로 채운다. 12/12 부터는 해당 문구 0개
+.venv/Scripts/python.exe -m preprocessing.parse_local   # 로컬 Qwen(Ollama, 비용 없음)으로 시험용 문구 해석 → data/labels/local_parse_<모델>.jsonl. 채점: score_parses --pred <그 파일>
 .venv/Scripts/python.exe -m preprocessing.classify_messages --backend tfidf   # 분류기 방식(A): rule / tfidf / roberta(KLUE-RoBERTa, GPU) / oracle(한 줄 방식 상한) → data/labels/cls_parse_<방식>.jsonl
 
 # 응급 메시지 문구 정답 세트 (data/labels/). 현재 시트의 학습용 정답·시험용 입력을 이어받고, 덮어쓰기 전에 .bak.xlsx 로 남김
@@ -110,6 +110,14 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 .venv/Scripts/python.exe -m preprocessing.label_set --fresh --answers answers.jsonl  # 현재 시트를 이어받지 않고 새로 생성
 .venv/Scripts/python.exe -m preprocessing.label_set --refresh   # DB 없이 시트를 지금 형식으로 다시 쓰기 (답·검수 O 유지, 게시 시간 갱신·정렬)
 .venv/Scripts/python.exe -m preprocessing.label_set --audit     # 검수 진행 상황 + 무작위 표본 기준 AI 정답 오류율(95% 구간)
+```
+
+메시지 정답 검수 상태 (12/12): 팀원이 학습용 946개와 시험용 217개 정답(AI 초안)을 모두 사람 기준으로 검토했고, 고칠 것이 없어 그대로 확정했다.
+시트에는 학습용 검수 O 946개, 시험용은 검토한 답을 옮기고 메모에 '수정 없이 확정'을 남겼다 (`label_set --audit`: train_reviewed 946, train_changed 0, test_filled 217).
+따라서 메시지 해석 점수(KLUE-RoBERTa 환자 상태 일치율 79.1%, TF-IDF 77.9%, 문구 규칙 60.3%)는 사람이 확정한 정답 기준이다.
+기록 전후로 다시 채점해 점수가 같음을 확인했다. 시험용은 빈칸에서 직접 쓴 것이 아니라 AI 답을 보고 검토한 것이다.
+
+```bash
 
 # 카카오 길찾기 ETA 확인 (.env 의 KAKAO_REST_API_KEY. 키가 없거나 API 가 안 되면 추천은 직선거리 추정으로 자동 대체)
 .venv/Scripts/python.exe -m scripts.try_eta --probe-max   # 가까운 30곳의 API ETA·추정 ETA·비율, 지연, 목적지 최대 개수
