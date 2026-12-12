@@ -102,7 +102,7 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 .venv/Scripts/python.exe -m preprocessing.score_parses --details scores.csv   # 정답 시트와 비교한 점수 (학습용·학습용 검수분·시험용·시험용 중복 제외). 시험용 217개는 사람이 확정한 정답으로 채점
 .venv/Scripts/python.exe -m preprocessing.score_parses --provisional   # 시트에 사람 답이 없는 시험용 문구가 생기면 임시 답(Claude 작성)으로 채운다. 12/12 부터는 해당 문구 0개
 .venv/Scripts/python.exe -m preprocessing.parse_local   # 로컬 Qwen(Ollama, 비용 없음)으로 시험용 문구 해석 → data/labels/local_parse_<모델>.jsonl. 채점: score_parses --pred <그 파일>
-.venv/Scripts/python.exe -m preprocessing.classify_messages --backend tfidf   # 분류기 방식(A): rule / tfidf / roberta(KLUE-RoBERTa, GPU) / oracle(한 줄 방식 상한) → data/labels/cls_parse_<방식>.jsonl
+.venv/Scripts/python.exe -m preprocessing.classify_messages --backend roberta # 분류기 방식(A): rule / roberta(KLUE-RoBERTa, GPU) / oracle(한 줄 방식 상한) → data/labels/cls_parse_<방식>.jsonl
 
 # 응급 메시지 문구 정답 세트 (data/labels/). 현재 시트의 학습용 정답·시험용 입력을 이어받고, 덮어쓰기 전에 .bak.xlsx 로 남김
 .venv/Scripts/python.exe -m preprocessing.label_set --dump todo.jsonl          # 정답이 필요한 문구 목록
@@ -114,7 +114,7 @@ cp .env.example .env   # EGEN_SERVICE_KEY 입력 (서버 PC에만)
 
 메시지 정답 검수 상태 (12/12): 팀원이 학습용 946개와 시험용 217개 정답(AI 초안)을 모두 사람 기준으로 검토했고, 고칠 것이 없어 그대로 확정했다.
 시트에는 학습용 검수 O 946개, 시험용은 검토한 답을 옮기고 메모에 '수정 없이 확정'을 남겼다 (`label_set --audit`: train_reviewed 946, train_changed 0, test_filled 217).
-따라서 메시지 해석 점수(KLUE-RoBERTa 환자 상태 일치율 79.1%, TF-IDF 77.9%, 문구 규칙 60.3%)는 사람이 확정한 정답 기준이다.
+따라서 메시지 해석 점수(KLUE-RoBERTa 환자 상태 일치율 79.1%, 문구 규칙 60.3%)는 사람이 확정한 정답 기준이다.
 기록 전후로 다시 채점해 점수가 같음을 확인했다. 시험용은 빈칸에서 직접 쓴 것이 아니라 AI 답을 보고 검토한 것이다.
 
 ```bash
