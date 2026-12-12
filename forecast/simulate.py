@@ -84,7 +84,7 @@ class World:
         self.hospitals = hospitals.set_index("hpid").loc[hvec.columns.intersection(hospitals["hpid"])]
         self.hvec = hvec[self.hospitals.index].ffill(limit=STALE_SLOTS)
         self.slots = self.hvec.index
-        # 장비 가능 여부 (algorithm.capability): 1=가능, 0=불가, NaN=모름. 병상과 같은 칸만 쓴다
+        # 장비 가능 여부 (algorithm.capability): 1=가능, 0=불가, NaN=모름. 병상과 같은 데이터만 쓴다
         self.equipment = {n: grid[ok].pivot(index="t", columns="hpid", values=f"{n}_available").astype(float)
                           .reindex(index=self.slots, columns=self.hospitals.index).ffill(limit=STALE_SLOTS)
                           for n in EQUIPMENT}

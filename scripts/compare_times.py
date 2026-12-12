@@ -36,7 +36,7 @@ def label(t: pd.Timestamp) -> str:
 
 
 def busy_counts(world: sim.World, lat: float, lon: float) -> pd.Series:
-    """시각 → 가까운 NEAR_N 곳 중 만실(병상 0 이하) 수. 예측이 있는 시험 기간만, 병상값이 다 있는 칸만."""
+    """시각 → 가까운 NEAR_N 곳 중 만실(병상 0 이하) 수. 예측이 있는 시험 기간만, 병상값이 다 있는 데이터만."""
     h = world.hospitals
     near = pd.Series(sim.km(lat, lon, h["lat"].to_numpy(), h["lon"].to_numpy()), index=h.index).nsmallest(NEAR_N).index
     beds = world.hvec.loc[(world.slots >= world.test_start) & (world.slots <= world.test_end), near]

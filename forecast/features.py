@@ -121,7 +121,7 @@ def feature_frames(grid: pd.DataFrame, hospitals: pd.DataFrame, messages: pd.Dat
 
 
 def to_rows(frames: dict[str, pd.DataFrame], mask: np.ndarray) -> pd.DataFrame:
-    """특징 표들을 mask 가 참인 (시각, 병원) 칸의 행으로 편다."""
+    """특징 표들을 mask 가 참인 (시각, 병원) 데이터의 행으로 편다."""
     any_frame = next(iter(frames.values()))
     T, H = any_frame.index, any_frame.columns
     rows = {name: frame.to_numpy(float)[mask] for name, frame in frames.items()}
