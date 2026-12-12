@@ -136,6 +136,28 @@ def test_holdout1_under_triage_types_cap_at_2(text, age):
 
 
 @pytest.mark.parametrize("text,age", [
+    ("할아버지가 열이 39도 넘고 몸이 덜덜 떨리면서 소변을 거의 못 보세요", 79),    # 패혈증 의심
+    ("딸이 당뇨가 있는데 숨을 몰아쉬고 입에서 이상한 냄새가 나요", 14),           # 당뇨병성 케톤산증
+    ("아빠가 신장이식 받으셨는데 열이 38도 나요", 58),                          # 면역저하 + 발열
+    ("당뇨 있는 할머니가 혈당이 35라고 나와요", 80),                            # 저혈당 수치
+])
+def test_holdout2_under_triage_types_cap_at_2(text, age):
+    assert rules.scan(text, age)[1] == 2
+
+
+@pytest.mark.parametrize("text,age", [
+    ("열이 38도 정도 있고 목이 칼칼해요", 30),                     # 열만 있음
+    ("추워서 몸이 덜덜 떨려요 열은 없어요", 40),                   # 떨림 + 열 없음
+    ("당뇨 있는데 오늘 혈당이 180 나왔어요", 60),                  # 당뇨 + 위험 신호 없음
+    ("당뇨 있는 아빠가 어제 저혈당이 왔는데 지금은 괜찮아요", 65),  # 회복된 저혈당 (비급성)
+    ("약통을 열어서 확인했는데 혈압약을 안 먹었어요", 70),          # '열어'는 발열이 아님
+])
+def test_sepsis_and_diabetic_rules_do_not_fire_on_mild_cases(text, age):
+    ceiling = rules.scan(text, age)[1]
+    assert ceiling is None or ceiling > 2
+
+
+@pytest.mark.parametrize("text,age", [
     ("아이가 감기약 먹고 나서 졸려해요", 5),
     ("아이가 해열제 먹었는데 열이 안 떨어져요", 4),
     ("손등을 다리미에 살짝 데어서 빨개요", 34),
