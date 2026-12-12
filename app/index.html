@@ -27,7 +27,7 @@
   </script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261211k" />
 </head>
 <body class="bg-page text-ink font-sans antialiased">
 
@@ -57,16 +57,13 @@
           <span class="text-sm font-semibold text-white/70">Emergency-AI</span>
           <span id="serverStatusBadge" class="text-xs px-2 py-0.5 rounded-full bg-white/10 text-white/80">서버 확인 중...</span>
         </div>
-        <h1 class="mt-3 whitespace-nowrap text-[clamp(20px,6.6vw,28px)] leading-tight font-bold">어디가 어떻게 불편하신가요?</h1>
+        <h1 class="mt-3 select-none whitespace-nowrap text-[clamp(20px,6.6vw,28px)] leading-tight font-bold">어디가 어떻게 불편하신가요?</h1>
 
-        <div class="mt-5 flex items-center gap-3">
+        <div class="mt-5 flex items-center gap-3 select-none">
           <button id="toggleConfigBtn" type="button" aria-label="서버 설정" class="shrink-0 w-12 h-12 rounded-full bg-white/10 hover:bg-white/20 text-lg">⚙️</button>
-          <button id="sttBtn" type="button" class="flex-1 h-14 rounded-full bg-primary hover:brightness-110 active:scale-[0.98] transition flex items-center justify-center gap-2 shadow-lg shadow-primary/30">
+          <button id="sttBtn" type="button" class="ptt flex-1 h-14 rounded-full bg-primary hover:brightness-110 active:scale-[0.98] transition flex items-center justify-center gap-2 shadow-lg shadow-primary/30">
             <span id="sttIcon" class="text-xl">🎙️</span>
-            <span class="text-left leading-tight">
-              <span id="sttLabel" class="block text-base font-bold">눌러서 말하기 (음성)</span>
-              <span id="sttSubLabel" class="block text-[11px] text-white/75">당황하셨다면 말로 설명하세요</span>
-            </span>
+            <span id="sttLabel" class="text-base font-bold whitespace-nowrap">눌러서 말하기</span>
           </button>
           <a href="tel:119" aria-label="119 신고" class="shrink-0 w-12 h-12 rounded-full bg-alert flex items-center justify-center text-sm font-extrabold shadow-lg shadow-alert/40">119</a>
         </div>
@@ -94,7 +91,7 @@
           <div class="flex flex-wrap gap-1.5">
             <button type="button" data-sim="followup" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">되묻기</button>
             <button type="button" data-sim="fallback" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">Fallback</button>
-            <button type="button" data-sim="ai" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">AI 모드</button>
+            <button type="button" data-sim="ai" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">비용 공식 모드</button>
             <button type="button" data-sim="err_session" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">세션 만료</button>
             <button type="button" data-sim="err_data" class="sim-btn px-2.5 py-1 rounded-full bg-white/10">데이터 없음</button>
             <button id="healthCheckBtn" type="button" class="px-2.5 py-1 rounded-full bg-white/10">서버 확인</button>
@@ -138,7 +135,7 @@
         <p id="followUpQuestionText" class="rounded-2xl bg-primary/10 p-3.5 text-base font-semibold text-ink">질문 내용</p>
         <input id="followUpAnswerInput" type="text" placeholder="답변을 입력하거나 말씀해 주세요" class="w-full rounded-2xl bg-page px-3.5 py-3 text-base focus:outline-none focus:ring-2 focus:ring-primary" />
         <div class="flex gap-2">
-          <button id="followUpSttBtn" type="button" class="flex-1 py-3 rounded-2xl bg-primary/10 text-primary font-bold">🎙️ 말로 답하기</button>
+          <button id="followUpSttBtn" type="button" class="ptt flex-1 py-3 rounded-2xl bg-primary/10 text-primary font-bold">🎙️ 말로 답하기</button>
           <button id="sendFollowUpBtn" type="button" class="flex-1 py-3 rounded-2xl bg-primary text-white font-bold">답변 보내기</button>
         </div>
       </section>
@@ -220,6 +217,6 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=20261211k"></script>
 </body>
 </html>

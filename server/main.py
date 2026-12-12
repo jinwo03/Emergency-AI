@@ -16,6 +16,7 @@
 """
 import logging
 import os
+import threading
 import secrets
 import uuid
 from contextlib import asynccontextmanager
@@ -56,7 +57,32 @@ async def lifespan(_: FastAPI):
         log.warning("APP_API_KEY 가 없어 API 키를 검사하지 않습니다. 외부 주소로 열지 마세요.")
     if os.getenv("ACCEPTANCE_REFRESH", "1") != "0":
         acceptance.start_refresher()
+    if os.getenv("WARMUP", "1") != "0":
+        _start_warmup()
     yield
+
+
+def _start_warmup() -> threading.Thread:
+    """첫 추천이 느리지 않게 서버가 켜질 때 미리 준비해 둔다 (백그라운드, 서버 시작은 막지 않음). 끄기: WARMUP=0
+    - 병원 메시지 해석표(엑셀) 읽기: 약 3~4초
+    - 증상 분석 LLM 을 GPU에 올리기: 약 4초. 서버가 켜져 있는 동안 20분마다 다시 불러 내려가지 않게 한다
+      (Ollama 는 30분 동안 안 쓰면 모델을 내려서, 한참 뒤 첫 요청이 다시 느려지기 때문)."""
+    from algorithm import safety_filter, triage
+
+    def run():
+        try:
+            safety_filter.answers()
+        except Exception:
+            log.warning("메시지 해석표 미리 읽기 실패", exc_info=True)
+        stop = threading.Event()
+        while True:
+            triage.warm_up_llm()
+            if stop.wait(20 * 60):
+                break
+
+    thread = threading.Thread(target=run, name="warmup", daemon=True)
+    thread.start()
+    return thread
 
 
 app = FastAPI(title="Emergency-AI API", version="0.1.0", lifespan=lifespan)
@@ -167,6 +193,17 @@ def hospital(hpid: str):
 
 
 app.include_router(v1)
+
+
+@app.middleware("http")
+async def _web_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/app"):
+        # 휴대폰이 예전 app.js 를 계속 쓰지 않게: 매번 서버에 바뀌었는지 물어보게 한다(ETag 로 확인, 안 바뀌면 304)
+        response.headers["Cache-Control"] = "no-cache"
+        # 이 사이트 자신에게 마이크 사용을 명시적으로 허용
+        response.headers["Permissions-Policy"] = "microphone=(self)"
+    return response
 
 
 def mount_web(target: FastAPI, folder: Path) -> bool:
