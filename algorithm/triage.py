@@ -124,6 +124,18 @@ def _call_llm(text: str, age: int | None, history: list[str]) -> dict:
     return json.loads(resp.json()["message"]["content"])
 
 
+def warm_up_llm() -> bool:
+    """모델을 GPU에 미리 올려 둔다 (문장 없이 모델만 불러오기). 첫 추천이 모델 로딩(약 4초)을 기다리지 않게."""
+    url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/") + "/api/chat"
+    payload = {"model": os.environ.get("TRIAGE_MODEL", "qwen2.5:7b"), "messages": [], "keep_alive": LLM_KEEP_ALIVE}
+    try:
+        requests.post(url, json=payload, timeout=LLM_TIMEOUT_SEC).raise_for_status()
+        return True
+    except Exception:
+        log.warning("LLM 미리 불러오기 실패 (첫 요청에서 다시 시도)", exc_info=True)
+        return False
+
+
 # ── 결과 조립 ────────────────────────────────────────────────────────
 def _merge_conditions(rule_codes: list[str], llm_codes: list, text: str, age: int | None) -> list[str]:
     """규칙 코드를 앞에, LLM 코드를 뒤에 두고 정합성 필터를 거친다"""

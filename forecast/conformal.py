@@ -5,15 +5,15 @@
                                                  #   data/models/full_risk/{30,60}min/conformal.json
     python -m forecast.conformal --alpha 0.05
 
-방법 (분할 conformal, 만실 칸만 따로 맞춤 = Mondrian)
+방법 (분할 conformal, 만실 데이터만 따로 맞춤 = Mondrian)
 - 자료: 구간 이동 평가(full_risk)의 시험 구간 예측. 서비스 모델과 같은 특징 묶음이고, 저장된 보정이 있으면 먼저 적용한다.
-- 실제로 만실이었던 칸의 점수 1 - p 의 (1 - alpha) 분위수 q 를 구한다.
+- 실제로 만실이었던 데이터의 점수 1 - p 의 (1 - alpha) 분위수 q 를 구한다.
   만실 확률 p < 1 - q 이면 conformal 예측 집합에서 '만실'이 빠진다.
-  즉, 실제 만실 칸 가운데 이렇게 낮은 확률을 받는 경우는 alpha 이하다 (만실 칸이 드물어서 전체가 아니라 만실 칸만 따로 맞춘다).
+  즉, 실제 만실 데이터 가운데 이렇게 낮은 확률을 받는 경우는 alpha 이하다 (만실 데이터가 드물어서 전체가 아니라 만실 데이터만 따로 맞춘다).
 - 보고서는 앞 구간으로 맞추고 마지막 구간에서 실제 범위(coverage)를 잰 값, 저장은 모든 구간으로 맞춘 값.
 
 랭킹에서의 쓰임 (algorithm.ranking): 1순위 병원의 도착 시 만실 확률이 이 상한 이상이거나 예측이 없으면
-'확신 낮음' 경고를 붙인다. 순서는 바꾸지 않는다. 재생 시뮬레이션에서 확신 낮은 요청에도 AI 순서가
+'확신 낮음' 경고를 붙인다. 순서는 바꾸지 않는다. 재생 시뮬레이션에서 확신 낮은 요청에도 비용 공식 순서가
 거리·병상순보다 총 소요 시간이 짧았기 때문이다 (docs 참고).
 """
 import argparse
@@ -59,7 +59,7 @@ def evaluate(horizon: int, alpha: float) -> dict:
     return {
         "threshold": round(t, 4),
         "coverage_full": round(float((p[y == 1] >= t).mean()), 4),     # 1 - alpha 근처여야 함
-        "share_confident": round(float((p < t).mean()), 4),           # '만실 아님'이라 말할 수 있는 칸 비율
+        "share_confident": round(float((p < t).mean()), 4),           # '만실 아님'이라 말할 수 있는 데이터 비율
         "full_rate_when_confident": round(float(y[p < t].mean()), 5),
     }
 

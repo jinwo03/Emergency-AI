@@ -67,7 +67,13 @@ body {
 .sheet-collapsed { height: 46dvh; }   /* 실제 높이는 app.js 가 카드 2장에 맞춘다 */
 .sheet-collapsed .card-detail { display: none; }
 .sheet-collapsed article { cursor: pointer; }
-.sheet-expanded { height: 86dvh; }
+.sheet-expanded { height: 86dvh; }   /* 실제 높이는 app.js 가 위쪽 바 바로 아래까지로 맞춘다 */
+/* 지도만: 제목 줄만 남기고 목록·전화 버튼을 숨긴다 */
+.sheet-min { height: 72px; padding-bottom: env(safe-area-inset-bottom); }
+.sheet-min #hospitalListContainer,
+.sheet-min #hospitalListContainer + div { display: none; }
+.sheet-min #recommendListTop { cursor: pointer; }
+#recommendListTop { touch-action: none; }
 
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -89,3 +95,12 @@ body {
 #screenRecommend .leaflet-top {
   top: calc(max(0.75rem, env(safe-area-inset-top)) + 56px);
 }
+
+/* 누르고 말하기 버튼: 길게 눌러도 글자 선택·확대·메뉴·스크롤이 생기지 않게 */
+.ptt, .ptt * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.ptt { touch-action: none; }

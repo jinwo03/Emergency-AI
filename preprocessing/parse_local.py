@@ -6,7 +6,7 @@ parse_messages(Claude)와 같은 지시문·출력 형식·검사를 쓰므로 �
     python -m preprocessing.parse_local                        # 시험용 217종 → data/labels/local_parse_<모델>.jsonl
     python -m preprocessing.parse_local --split train --limit 50
     python -m preprocessing.parse_local --model exaone3.5:7.8b
-    python -m preprocessing.score_parses --provisional --pred data/labels/local_parse_qwen2.5_7b.jsonl
+    python -m preprocessing.score_parses --pred data/labels/local_parse_qwen2.5_7b.jsonl   # 시험용은 사람이 확정한 정답 (12/12)
 
 - 이미 같은 모델·지시문으로 해석한 문구는 건너뛴다 (중간에 끊겨도 다시 실행하면 이어서 한다).
 - JSON 이 깨지면 errors=["json"] 으로 저장한다. 채점에서는 invalid 로 센다.

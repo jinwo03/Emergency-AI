@@ -22,6 +22,18 @@ const state = {
   lastTriage: null,
   lastRecommendations: null,
   isRecording: false,
+  sttActive: false,     // 사용자가 듣기를 켜 둔 상태 (다시 누르기 전까지)
+  sttTarget: null,
+  sttBaseText: "",
+  sttFinalText: "",
+  sttStarted: false,
+  sttHeardAny: false,
+  sttRetries: 0,
+  sttHeld: false,       // 버튼을 누르고 있는지
+  sttPressAt: 0,
+  sttToggle: false,     // 톡 눌러서 켠 상태(다시 누를 때까지 듣기)
+  sttIgnoreRelease: false,
+  sttWatchdog: null,
   map: null,
   userMarker: null,
   hospitalMarkers: []
@@ -50,7 +62,6 @@ const els = {
   sttBtn: document.getElementById("sttBtn"),
   sttIcon: document.getElementById("sttIcon"),
   sttLabel: document.getElementById("sttLabel"),
-  sttSubLabel: document.getElementById("sttSubLabel"),
   symptomInput: document.getElementById("symptomInput"),
   ageInput: document.getElementById("ageInput"),
   resetSessionBtn: document.getElementById("resetSessionBtn"),
@@ -179,8 +190,9 @@ function renderHospitalMarkers(hospitals) {
       iconAnchor: [15, 15]
     });
 
-    const probText = h.accept_prob !== null && h.accept_prob !== undefined
-      ? `수용 확률: <b>${Math.round(h.accept_prob * 100)}%</b>`
+    const level = acceptLevel(h);
+    const probText = level
+      ? `수용 가능성: <b>${level}</b>`
       : `가용 병상: <b>${h.beds_available}개</b>`;
 
     const marker = L.marker([hLat, hLon], { icon })
@@ -241,17 +253,52 @@ function showScreen(name) {
 const COLLAPSED_CARDS = 2;   // 창을 내렸을 때 보이는 병원 수
 const PEEK_PX = 18;          // 그다음 카드가 살짝 보이는 높이 (더 있다는 표시)
 
-function setSheetExpanded(expanded) {
+// 아래 창 3단계: "min"(지도만, 제목 줄만 보임) / "mid"(기본, 병원 2곳) / "full"(추천 목록만, 지도 가림)
+const SHEET_ORDER = ["min", "mid", "full"];
+
+function getSheetState() {
+  const el = document.getElementById("sheet");
+  if (!el) return "mid";
+  return el.classList.contains("sheet-min") ? "min" : el.classList.contains("sheet-expanded") ? "full" : "mid";
+}
+
+function setSheetState(mode) {
   const sheetEl = document.getElementById("sheet");
   if (!sheetEl) return;
-  sheetEl.classList.toggle("sheet-expanded", expanded);
-  sheetEl.classList.toggle("sheet-collapsed", !expanded);
-  document.getElementById("sheetHandle")?.setAttribute("aria-label", expanded ? "목록 접기" : "목록 펼치기");
-  if (expanded) {
-    sheetEl.style.height = "";
-  } else {
-    fitCollapsedHeight(sheetEl);
-  }
+  sheetEl.classList.toggle("sheet-min", mode === "min");
+  sheetEl.classList.toggle("sheet-collapsed", mode === "mid");
+  sheetEl.classList.toggle("sheet-expanded", mode === "full");
+  document.getElementById("sheetHandle")?.setAttribute("aria-label",
+    mode === "min" ? "추천 목록 올리기" : mode === "mid" ? "추천 목록 크게 보기" : "추천 목록 줄이기");
+  if (mode === "mid") fitCollapsedHeight(sheetEl);
+  else if (mode === "min") fitMinHeight(sheetEl);
+  else fitFullHeight(sheetEl);
+}
+
+// 예전 호출 호환: true = 목록만(full), false = 기본(mid)
+function setSheetExpanded(expanded) {
+  setSheetState(expanded ? "full" : "mid");
+}
+
+// 한 단계 위/아래로 (위로 밀기 = +1, 아래로 밀기 = -1)
+function stepSheet(dir) {
+  const i = SHEET_ORDER.indexOf(getSheetState());
+  setSheetState(SHEET_ORDER[Math.max(0, Math.min(SHEET_ORDER.length - 1, i + dir))]);
+}
+
+// 지도만: 손잡이 + "추천 응급실 N" 제목 줄만 남긴다 (다시 올릴 수 있게)
+function fitMinHeight(sheetEl) {
+  const handle = document.getElementById("sheetHandle");
+  const top = document.getElementById("recommendListTop");
+  const safeBottom = parseFloat(getComputedStyle(sheetEl).paddingBottom) || 0;
+  sheetEl.style.height = `${handle.offsetHeight + top.offsetHeight + safeBottom + 6}px`;
+}
+
+// 목록만: 위에 뜬 바(뒤로 가기·119) 바로 아래까지 덮는다
+function fitFullHeight(sheetEl) {
+  const bar = document.getElementById("backToInputBtn")?.parentElement;
+  const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;
+  sheetEl.style.height = `${Math.max(window.innerHeight * 0.5, window.innerHeight - barBottom - 8)}px`;
 }
 
 // 접힌 창(요약 카드)을 병원 COLLAPSED_CARDS 곳이 딱 보이는 높이로 맞춘다
@@ -479,6 +526,32 @@ async function mockApiHandler(path, options = {}) {
   return {};
 }
 
+// 수용 가능성 등급: 서버가 준 accept_level (contracts.schemas.accept_level 과 같은 기준: 0.8 이상 높음, 0.45 이상 보통)
+function acceptLevel(h) {
+  if (h.accept_level) return h.accept_level;
+  if (h.accept_prob === null || h.accept_prob === undefined) return null;
+  return h.accept_prob >= 0.8 ? "높음" : h.accept_prob >= 0.45 ? "보통" : "낮음";
+}
+
+// 순위 이유 한 줄: 서버 cost (분 단위 비용 내역, contracts.schemas.RankedHospital.cost) → "이동 8분 + 만실 위험 2분"
+// 합이 작을수록 위. 0.5분 미만 항목은 뺀다. fallback(cost 없음)이면 빈 문자열.
+const COST_LABELS = {
+  eta: "이동",
+  treat: "진료 어려움",
+  full: "만실 위험",
+  margin: "병상 여유 부족",
+  crowd: "다른 환자 몰림",
+};
+
+function costLine(h) {
+  const c = h.cost;
+  if (!c || typeof c !== "object") return "";
+  const parts = Object.keys(COST_LABELS)
+    .filter((k) => typeof c[k] === "number" && (k === "eta" || c[k] >= 0.5))
+    .map((k) => `${COST_LABELS[k]} ${Math.round(c[k])}분`);
+  return parts.join(" + ");
+}
+
 function getMockRecommendations(mode = "fallback") {
   const isAi = mode === "ai";
   return {
@@ -495,11 +568,12 @@ function getMockRecommendations(mode = "fallback") {
         distance_km: 1.75,
         eta_min: 6,
         accept_prob: isAi ? 0.87 : null,
+        cost: isAi ? { eta: 6, treat: 0, full: 0.4, margin: 0, crowd: 0 } : null,
         beds_available: 11,
         data_age_min: 5,
         notices: ["[중증화상, 안과적 응급 수술] 불가능메세지등록"],
         reason: isAi
-          ? "도착 예상(6분 뒤) 수용 확률 87% · 현재 가용 병상 11개(+0.28) 및 짧은 이동시간(+0.19)이 긍정적으로 기여했습니다."
+          ? "도착 예상(6분 뒤) 수용 가능성 높음 · 현재 가용 병상 11개(+0.28) 및 짧은 이동시간(+0.19)이 긍정적으로 기여했습니다."
           : "직선거리 1.7km, 응급실 가용 병상 11개 (거리순 기본 추천)"
       },
       {
@@ -509,11 +583,12 @@ function getMockRecommendations(mode = "fallback") {
         distance_km: 2.35,
         eta_min: 9,
         accept_prob: isAi ? 0.74 : null,
+        cost: isAi ? { eta: 9, treat: 0, full: 2.1, margin: 0, crowd: 1.2 } : null,
         beds_available: 4,
         data_age_min: 7,
         notices: [],
         reason: isAi
-          ? "도착 예상(9분 뒤) 수용 확률 74% · 순환기내과 수용 제한 공지가 없으며 최근 30분 병상 흐름이 안정적입니다."
+          ? "도착 예상(9분 뒤) 수용 가능성 보통 · 순환기내과 수용 제한 공지가 없으며 최근 30분 병상 흐름이 안정적입니다."
           : "직선거리 2.4km, 응급실 가용 병상 4개 (거리순 기본 추천)"
       },
       {
@@ -523,11 +598,13 @@ function getMockRecommendations(mode = "fallback") {
         distance_km: 5.12,
         eta_min: 18,
         accept_prob: isAi ? 0.21 : null,
+        cost: isAi ? { eta: 18, treat: 30, full: 9.5, margin: 0, crowd: 0 } : null,
         beds_available: -15,
         data_age_min: 38,
         notices: ["[대동맥응급(복부) / 외과] 의료진 부족으로 수용 곤란"],
+        relevant_notices: ["[대동맥응급(복부) / 외과] 의료진 부족으로 수용 곤란"],
         reason: isAi
-          ? "도착 예상(18분 뒤) 수용 확률 21% · 현재 정원 초과 과밀(-15석) 및 정보 갱신 지연(38분 전)으로 후순위 배치되었습니다."
+          ? "도착 예상(18분 뒤) 수용 가능성 낮음 · 현재 정원 초과 과밀(-15석) 및 정보 갱신 지연(38분 전)으로 후순위 배치되었습니다."
           : "직선거리 5.1km, 현재 응급실 과밀 상태(-15석, 가용 병상 있는 병원 우선 정렬 후순위)"
       }
     ]
@@ -668,7 +745,7 @@ function renderRecommendations(recRes) {
     els.modeIndicator.innerHTML = `<span class="text-amber-700 font-semibold">가까운 순 (AI 예측 없음)</span>`;
   } else {
     els.fallbackWarningBanner.classList.add("hidden");
-    els.modeIndicator.innerHTML = `도착할 때 받아 줄 확률 순`;
+    els.modeIndicator.innerHTML = `진료 가능·수용 가능성·거리를 함께 본 순서`;
   }
 
   const hospitals = recRes.hospitals || [];
@@ -733,20 +810,21 @@ function buildHospitalCardHtml(h, mode) {
   // 순위 색: 지도 마커와 같다 (1 빨강, 2 주황, 3 파랑)
   const rankClass = h.rank === 1 ? "bg-alert" : h.rank === 2 ? "bg-orange-500" : h.rank === 3 ? "bg-primary" : "bg-slate-400";
 
-  // 도착 시점 수용 확률 (fallback 이면 null)
+  // 수용 가능성 등급 (fallback 이면 없음). 숫자(99% 등)는 보이지 않는다:
+  // 병상 데이터에 없는 거절 사유(전문의 부재 등)가 있어 숫자를 그대로 믿으면 안 되기 때문이다.
   let probHtml;
-  if (h.accept_prob !== null && h.accept_prob !== undefined) {
-    const pct = Math.round(h.accept_prob * 100);
-    const tone = pct >= 70 ? "text-call" : pct >= 40 ? "text-amber-600" : "text-alert";
+  const level = acceptLevel(h);
+  if (level) {
+    const tone = level === "높음" ? "text-call" : level === "보통" ? "text-amber-600" : "text-alert";
     probHtml = `
       <div class="shrink-0 text-right">
-        <div class="text-2xl font-extrabold leading-none ${tone}">${pct}%</div>
-        <div class="mt-1 text-[11px] text-muted">도착 시 수용 확률</div>
+        <div class="text-xl font-extrabold leading-none ${tone}">${level}</div>
+        <div class="mt-1 text-[11px] text-muted">수용 가능성</div>
       </div>`;
   } else {
     probHtml = `
       <div class="shrink-0 text-right">
-        <div class="text-sm font-bold text-muted">확률 없음</div>
+        <div class="text-sm font-bold text-muted">예측 없음</div>
         <div class="mt-1 text-[11px] text-muted">가까운 순 안내</div>
       </div>`;
   }
@@ -766,16 +844,30 @@ function buildHospitalCardHtml(h, mode) {
     : `<span class="px-2.5 py-1 rounded-full bg-page text-muted text-xs">${ageMin}분 전 갱신</span>`;
 
   // 병원이 올린 수용 곤란·주의 메시지
+  // relevant_notices: 이 환자에게 해당하는 알림(필요 장비 불가, 진료 어려움). 나머지는 흐리게 보인다.
   const notices = Array.isArray(h.notices) ? h.notices : [];
-  const noticesHtml = notices.length > 0
+  const relevant = Array.isArray(h.relevant_notices) ? h.relevant_notices : [];
+  const others = notices.filter((n) => !relevant.includes(n));
+  const relevantHtml = relevant.length > 0
     ? `
-      <div class="mt-3 rounded-2xl bg-red-50 p-3">
-        <div class="text-xs font-bold text-alert">병원 알림 ${notices.length}건</div>
-        <ul class="mt-1 space-y-0.5 text-xs text-red-900">
-          ${notices.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
+      <div class="mt-3 rounded-2xl bg-red-50 border border-red-200 p-3">
+        <div class="text-xs font-bold text-alert">이 환자에게 해당하는 알림 ${relevant.length}건</div>
+        <ul class="mt-1 space-y-0.5 text-sm font-semibold text-red-900">
+          ${relevant.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
         </ul>
       </div>`
     : "";
+  const othersHtml = others.length > 0
+    ? `
+      <details class="mt-2 rounded-2xl bg-page p-3">
+        <summary class="text-xs font-semibold text-muted cursor-pointer">그 밖의 병원 알림 ${others.length}건</summary>
+        <ul class="mt-1 space-y-0.5 text-xs text-muted">
+          ${others.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
+        </ul>
+      </details>`
+    : "";
+  const noticesHtml = relevantHtml + othersHtml;
+  const why = costLine(h);
 
   return `
     <article id="hosp-card-${escapeHtml(h.hpid)}" class="rounded-3xl bg-white border border-slate-100 shadow-sm p-4 transition">
@@ -786,11 +878,14 @@ function buildHospitalCardHtml(h, mode) {
           <div class="mt-0.5 flex gap-2 text-sm text-muted">
             <span class="font-semibold text-ink">${h.eta_min}분</span>
             <span>${h.distance_km}km</span>
-            ${notices.length ? `<span class="font-semibold text-alert">알림 ${notices.length}</span>` : ""}
+            ${relevant.length
+              ? `<span class="font-semibold text-alert">해당 알림 ${relevant.length}</span>`
+              : others.length ? `<span>알림 ${others.length}</span>` : ""}
           </div>
         </div>
         ${probHtml}
       </div>
+      ${why ? `<p class="mt-2 text-xs text-muted" title="합이 작을수록 위 순위">순위 근거: ${escapeHtml(why)}</p>` : ""}
 
       <div class="card-detail">
         <div class="mt-3 flex flex-wrap gap-1.5">
@@ -937,63 +1032,368 @@ function hideErrorBanner() {
 // ============================================================================
 // 8. 음성 인식 (Web Speech API STT) 연동 (7.1.5)
 // ============================================================================
-function startSpeechRecognition(targetInputEl) {
+// 카카오톡·네이버·인스타그램 등 앱 안에서 열리는 브라우저는 마이크를 막는 경우가 많다.
+function detectInAppBrowser() {
+  const ua = navigator.userAgent || "";
+  const m = ua.match(/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp/i);
+  return m ? m[0] : null;
+}
+
+const STT_ERROR_TEXT = {
+  "not-allowed": "마이크 권한이 거부되어 있습니다. 주소창 왼쪽 자물쇠(또는 ⋮ > 설정 > 사이트 설정)에서 마이크를 '허용'으로 바꾼 뒤 새로고침해 주세요.",
+  "service-not-allowed": "이 브라우저에서는 음성 인식 서비스를 쓸 수 없습니다. Chrome(안드로이드) 또는 Safari(아이폰)에서 열어 주세요.",
+  "audio-capture": "마이크를 찾지 못했습니다. 다른 앱(통화·녹음)이 마이크를 쓰고 있지 않은지 확인해 주세요.",
+  "no-speech": "말소리가 들리지 않았습니다. 버튼을 누른 뒤 바로 말씀해 주세요.",
+  "network": "음성 인식 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.",
+  "aborted": null, // 사용자가 직접 멈춘 경우: 안내하지 않음
+};
+
+// 음성 인식 전에 마이크 권한 창을 먼저 띄운다.
+// SpeechRecognition만 쓰면 휴대폰 브라우저에서 권한 창 없이 바로 'not-allowed'가 나는 경우가 있다.
+async function ensureMicPermission() {
+  if (!window.isSecureContext) {
+    return {
+      ok: false,
+      message: "마이크는 https 주소(또는 이 PC의 localhost)에서만 쓸 수 있습니다. http://192.168… 같은 주소 대신 https 공개 주소(QR)로 접속해 주세요."
+    };
+  }
+  const inApp = detectInAppBrowser();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return {
+      ok: false,
+      message: inApp
+        ? "앱 안의 브라우저에서는 마이크를 쓸 수 없습니다. 오른쪽 위 메뉴에서 '다른 브라우저로 열기'(Chrome/Safari)를 눌러 주세요."
+        : "이 브라우저는 마이크 접근을 지원하지 않습니다. Chrome 또는 Safari를 사용해 주세요."
+    };
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop()); // 권한만 받고 바로 놓아줘야 음성 인식이 마이크를 쓸 수 있다
+    return { ok: true };
+  } catch (err) {
+    const name = err && err.name;
+    let message;
+    if (name === "NotAllowedError" || name === "SecurityError") {
+      message = inApp
+        ? "앱 안의 브라우저가 마이크를 막고 있습니다. 오른쪽 위 메뉴에서 '다른 브라우저로 열기'(Chrome/Safari)를 눌러 주세요."
+        : STT_ERROR_TEXT["not-allowed"];
+    } else if (name === "NotFoundError" || name === "NotReadableError") {
+      message = STT_ERROR_TEXT["audio-capture"];
+    } else {
+      message = `마이크를 켜지 못했습니다 (${name || err}).`;
+    }
+    return { ok: false, message };
+  }
+}
+
+// 원인을 화면에서 바로 알 수 있게 짧은 진단 문구를 만든다.
+async function micDiagnostics() {
+  let perm = "알수없음";
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      perm = (await navigator.permissions.query({ name: "microphone" })).state; // granted / denied / prompt
+    }
+  } catch (_) { /* Safari 등은 microphone 조회 미지원 */ }
+  const ua = navigator.userAgent || "";
+  const browser = detectInAppBrowser()
+    || (/SamsungBrowser/i.test(ua) ? "삼성인터넷" : /CriOS/i.test(ua) ? "아이폰Chrome"
+      : /Chrome/i.test(ua) ? "Chrome" : /Safari/i.test(ua) ? "Safari" : "기타");
+  return `[진단 v20261211j] https:${window.isSecureContext ? "예" : "아니오"} · 브라우저:${browser} · 권한:${perm}`;
+}
+
+// 사용 방식(누르고 말하기): 버튼을 누르고 있는 동안 듣기 → 손을 떼면 멈춤 → 말한 내용이 입력칸에 채워짐
+// → 사람이 내용을 확인·수정한 뒤 "응급실 추천받기"(추가 질문은 "답변 보내기")를 직접 누른다. 자동 전송하지 않는다.
+// (안드로이드 Chrome 은 '계속 듣기'가 불안정해서 누르는 동안만 듣는 방식으로 바꿈)
+// 아이폰의 Safari 가 아닌 브라우저(Chrome·카카오톡 등)는 애플 정책상 웹 음성 인식이 막혀 있다
+// (켜자마자 'aborted'로 끝남). 이 경우 키보드의 받아쓰기(🎤)를 쓰도록 입력칸을 열어 준다.
+function isIOSNonSafari() {
+  const ua = navigator.userAgent || "";
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  return ios && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\/|DaumApps|Whale/i.test(ua);
+}
+
+function useKeyboardDictation(targetInputEl) {
+  targetInputEl.focus(); // 키보드가 올라오게 (손을 뗄 때 호출해야 아이폰이 허용함)
+  showErrorBanner({
+    code: "STT_IOS_KEYBOARD",
+    title: "키보드의 🎤 버튼으로 말해 주세요",
+    message: "아이폰 Chrome에서는 웹 음성 인식이 막혀 있습니다. 지금 올라온 키보드 아래쪽 🎤(받아쓰기)를 눌러 말하면 증상 칸에 적힙니다. "
+      + "또는 이 주소를 Safari로 열면 이 버튼으로 바로 말할 수 있습니다."
+  });
+}
+
+function bindPushToTalk(btn, targetInputEl) {
+  if (isIOSNonSafari()) {
+    // 누르고 말하기 대신: 눌렀다 떼면 입력칸을 열고 키보드 받아쓰기 안내
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+    btn.addEventListener("click", (e) => { e.preventDefault(); useKeyboardDictation(targetInputEl); });
+    return false;
+  }
+  // 두 가지 방식 모두 지원:
+  //  · 톡 누르기(0.4초 미만) → 계속 듣다가, 다시 톡 누르면 멈춤
+  //  · 누른 채로 말하기 → 손을 떼면 멈춤
+  const begin = () => {
+    if (state.sttActive) { // 듣는 중(톡 모드)에 다시 누름 → 멈춤
+      state.sttIgnoreRelease = true;
+      state.sttToggle = false;
+      stopSpeechRecognition();
+      return;
+    }
+    state.sttIgnoreRelease = false;
+    state.sttToggle = false;
+    state.sttHeld = true;
+    state.sttPressAt = Date.now();
+    startSpeechRecognition(targetInputEl);
+  };
+  const press = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault(); // 길게 눌러도 글자 선택·메뉴·스크롤이 생기지 않게
+    try { btn.setPointerCapture?.(e.pointerId); } catch (_) {}
+    begin();
+  };
+  const release = () => {
+    if (state.sttIgnoreRelease) { state.sttIgnoreRelease = false; return; }
+    if (!state.sttHeld) return;
+    state.sttHeld = false;
+    const short = Date.now() - (state.sttPressAt || 0) < 400;
+    if (short && state.sttActive) {
+      state.sttToggle = true; // 톡 모드: 다시 누를 때까지 계속 듣기
+      if (state.sttStarted) setSttUi("listening", targetInputEl);
+      return;
+    }
+    if (state.sttActive) stopSpeechRecognition();
+  };
+  btn.addEventListener("pointerdown", press);
+  btn.addEventListener("pointerup", release);
+  btn.addEventListener("pointercancel", release);
+  btn.addEventListener("lostpointercapture", release);
+  btn.addEventListener("contextmenu", (e) => e.preventDefault()); // 길게 누를 때 뜨는 메뉴 막기
+  btn.addEventListener("click", (e) => e.preventDefault());
+  // 키보드: 스페이스/엔터를 누르고 있는 동안 듣기
+  btn.addEventListener("keydown", (e) => {
+    if ((e.key === " " || e.key === "Enter") && !e.repeat && !state.sttHeld) {
+      e.preventDefault(); begin();
+    }
+  });
+  btn.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); release(); } });
+}
+
+async function startSpeechRecognition(targetInputEl) {
+  if (state.sttActive) return; // 이미 듣는 중
+
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
+    const inApp = detectInAppBrowser();
     showErrorBanner({
       code: "STT_NOT_SUPPORTED",
       title: "브라우저 음성 인식 미지원",
-      message: "현재 브라우저에서 Web Speech API를 지원하지 않습니다. Chrome 또는 Edge 브라우저를 사용해 주세요."
+      message: inApp
+        ? "앱 안의 브라우저에서는 음성 인식이 안 됩니다. 오른쪽 위 메뉴에서 '다른 브라우저로 열기'(Chrome/Safari)를 눌러 주세요. 텍스트로 직접 입력하실 수도 있습니다."
+        : "현재 브라우저에서 음성 인식을 지원하지 않습니다. Chrome(안드로이드·PC) 또는 Safari(아이폰)를 사용해 주세요. 텍스트로 직접 입력하실 수도 있습니다."
     });
     return;
   }
 
-  if (state.isRecording && state.recognition) {
-    state.recognition.stop();
+  state.sttActive = true;
+  state.sttTarget = targetInputEl;
+  setSttUi("preparing", targetInputEl);
+
+  // 이미 허용된 상태면 권한 확인(getUserMedia)을 건너뛴다 (일부 안드로이드에서 음성 인식이 마이크를 못 잡는 문제 방지)
+  let alreadyGranted = false;
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      alreadyGranted = (await navigator.permissions.query({ name: "microphone" })).state === "granted";
+    }
+  } catch (_) { /* 조회 미지원 브라우저 */ }
+  if (!alreadyGranted) {
+    const mic = await ensureMicPermission();
+    if (!mic.ok) {
+      finishSpeechRecognition();
+      showErrorBanner({ code: "MIC_PERMISSION", title: "마이크를 쓸 수 없습니다", message: `${mic.message} ${await micDiagnostics()}` });
+      return;
+    }
+  }
+  if (!state.sttActive) return; // 준비 중에 사용자가 취소함
+  if (!state.sttHeld && !state.sttToggle) {
+    // 권한 창이 뜨는 동안 손을 뗀 경우: 지금 시작하면 아무도 말하지 않으므로 안내만 한다
+    finishSpeechRecognition();
+    showErrorBanner({ code: "STT_HOLD", title: "준비됐습니다", message: "이제 버튼을 다시 눌러 말해 주세요." });
     return;
   }
+  hideErrorBanner();
 
+  // 이미 적혀 있던 내용 뒤에 이어 붙인다
+  state.sttBaseText = targetInputEl.value.trim();
+  state.sttFinalText = "";
+  state.sttStarted = false;
+  state.sttHeardAny = false;
+  state.sttLastError = "";
+  state.sttRetries = 0;
+  beginRecognitionSession(SpeechRecognition, targetInputEl);
+
+  // 5초 안에 시작 신호가 없으면 멈추고 원인을 보여 준다
+  clearTimeout(state.sttWatchdog);
+  state.sttWatchdog = setTimeout(async () => {
+    if (state.sttStarted || !state.sttActive) return;
+    stopSpeechRecognition(true);
+    showErrorBanner({
+      code: "STT_NO_START",
+      title: "음성 인식이 시작되지 않았습니다",
+      message: "브라우저가 음성 인식을 시작하지 않습니다. 삼성 인터넷이나 다른 브라우저라면 Chrome(안드로이드)·Safari(아이폰)에서 열어 주세요. "
+        + "Chrome이라면 'Google' 앱이 설치·사용 설정되어 있는지 확인해 주세요. 텍스트로 직접 입력하실 수도 있습니다. "
+        + await micDiagnostics()
+    });
+  }, 5000);
+}
+
+// 음성 인식 한 번 (다시 누르거나, 브라우저가 오래 조용하다고 판단하면 끝남)
+function beginRecognitionSession(SpeechRecognition, targetInputEl) {
   const recognition = new SpeechRecognition();
   recognition.lang = "ko-KR";
-  recognition.interimResults = false;
+  // 안드로이드 Chrome 은 continuous(계속 듣기) 모드가 고장 나 있어 켜자마자 바로 끝나 버린다.
+  // 안드로이드에서는 손을 떼거나 말이 잠깐 끊길 때까지, 그 밖에서는 손을 뗄 때까지 듣는다.
+  recognition.continuous = !/Android/i.test(navigator.userAgent || "");
+  recognition.interimResults = true;  // 말하는 중인 내용도 입력칸에 바로 보여 주기
   recognition.maxAlternatives = 1;
   state.recognition = recognition;
+  let sessionFinals = [];
+  let sessionInterim = "";
 
   recognition.onstart = () => {
-    state.isRecording = true;
-    els.sttBtn.classList.add("stt-recording");
-    els.sttIcon.textContent = "🛑";
-    els.sttLabel.textContent = "듣고 있습니다... 말씀하세요";
-    els.sttSubLabel.textContent = "말씀이 끝나면 자동으로 입력됩니다";
+    if (state.recognition !== recognition) return; // 이전 인식기의 늦은 신호는 무시
+    state.sttStarted = true;
+    state.sttStartAt = Date.now();
+    clearTimeout(state.sttWatchdog);
+    setSttUi("listening", targetInputEl);
   };
 
   recognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    targetInputEl.value = transcript;
-    if (targetInputEl === els.symptomInput) {
-      submitTriage(transcript, false);
-    } else if (targetInputEl === els.followUpAnswerInput) {
-      submitTriage(transcript, true);
+    if (state.recognition !== recognition) return; // 이전 인식기의 늦은 신호는 무시
+    let interim = "";
+    sessionFinals = [];
+    for (let i = 0; i < event.results.length; i++) {
+      const text = event.results[i][0].transcript.trim();
+      if (!text) continue;
+      if (event.results[i].isFinal) {
+        // 일부 안드로이드는 앞 문장을 포함한 결과를 다시 보낸다 → 겹치면 교체
+        const last = sessionFinals[sessionFinals.length - 1];
+        if (last && text.startsWith(last)) sessionFinals[sessionFinals.length - 1] = text;
+        else if (!last || !last.endsWith(text)) sessionFinals.push(text);
+      } else {
+        interim = text;
+      }
     }
+    sessionInterim = interim;
+    if (sessionFinals.length || interim) state.sttHeardAny = true;
+    targetInputEl.value = joinSpeech(state.sttBaseText, state.sttFinalText, sessionFinals.join(" "), interim);
   };
 
   recognition.onerror = (event) => {
-    showErrorBanner({
+    if (state.recognition !== recognition) return; // 이전 인식기의 늦은 신호는 무시
+    state.sttLastError = event.error;
+    if (event.error === "no-speech" || event.error === "aborted") return; // 조용했을 뿐: 계속 듣기
+    clearTimeout(state.sttWatchdog);
+    state.sttActive = false; // 실제 오류면 이어 듣지 않는다
+    const known = Object.prototype.hasOwnProperty.call(STT_ERROR_TEXT, event.error);
+    const detail = known ? STT_ERROR_TEXT[event.error] : `알 수 없는 오류 (${event.error}).`;
+    micDiagnostics().then((diag) => showErrorBanner({
       code: "STT_ERROR",
       title: "음성 인식 오류",
-      message: `마이크 권한을 확인해 주세요 (${event.error}). 텍스트로 직접 입력하실 수도 있습니다.`
-    });
+      message: `${detail} 텍스트로 직접 입력하실 수도 있습니다. ${diag} · 오류:${event.error}`
+    }));
   };
 
   recognition.onend = () => {
-    state.isRecording = false;
-    els.sttBtn.classList.remove("stt-recording");
-    els.sttIcon.textContent = "🎙️";
-    els.sttLabel.textContent = "눌러서 말하기 (음성)";
-    els.sttSubLabel.textContent = "당황하셨다면 말로 설명하세요";
+    if (state.recognition !== recognition) return; // 이전 인식기의 늦은 신호는 무시
+    // 이번 세션에서 들은 말을 누적해 둔다.
+    // 멈춤을 눌렀을 때 마지막 말이 '확정' 표시 없이 끝나는 브라우저(아이폰 Safari 등)가 있어, 확정 안 된 말도 함께 남긴다.
+    state.sttFinalText = joinSpeech(state.sttFinalText, sessionFinals.join(" "), sessionInterim);
+    targetInputEl.value = joinSpeech(state.sttBaseText, state.sttFinalText);
+    // 안드로이드는 음성 인식기가 아직 바쁘면(직전 사용이 덜 끝남 등) 켜자마자 'aborted'로 끝낸다.
+    // 사용자가 멈춘 게 아니고 1.5초 안에 아무것도 못 들었으면 잠깐 쉬었다가 최대 2번 다시 시도한다.
+    const quickAbort = state.sttActive && (state.sttHeld || state.sttToggle) && state.sttLastError === "aborted" && !state.sttHeardAny
+      && Date.now() - (state.sttStartAt || 0) < 1500;
+    if (quickAbort && state.sttRetries < 2) {
+      state.sttRetries += 1;
+      state.sttLastError = "";
+      setSttUi("preparing", targetInputEl);
+      setTimeout(() => {
+        if (!state.sttActive) { finishSpeechRecognition(); return; }
+        try { beginRecognitionSession(SpeechRecognition, targetInputEl); } catch (_) { finishSpeechRecognition(); }
+      }, 600);
+      return;
+    }
+    // 브라우저가 스스로 듣기를 끝내면(오래 조용할 때) 다시 켜지 않고 여기서 멈춘다.
+    // 자동으로 다시 켜면 휴대폰이 켤 때마다 '마이크 액세스됨' 알림을 띄우고, 빠르게 반복되면 인식도 끊긴다.
+    // 더 말하려면 버튼을 다시 누르면 된다 (이미 적힌 내용 뒤에 이어 붙음).
+    finishSpeechRecognition();
   };
 
-  recognition.start();
+  try {
+    recognition.start();
+  } catch (err) {
+    clearTimeout(state.sttWatchdog);
+    finishSpeechRecognition();
+    showErrorBanner({ code: "STT_ERROR", title: "음성 인식 오류", message: `음성 인식을 시작하지 못했습니다 (${err.name || err}). 잠시 후 다시 눌러 주세요.` });
+  }
+}
+
+function joinSpeech(...parts) {
+  return parts.map((t) => (t || "").trim()).filter(Boolean).join(" ");
+}
+
+// 사용자가 멈춤을 눌렀을 때: 지금까지 들은 말을 마저 받아 입력칸에 남긴다 (stop 은 마지막 결과를 보낸 뒤 onend 가 온다)
+function stopSpeechRecognition(abort = false) {
+  state.sttActive = false;
+  clearTimeout(state.sttWatchdog);
+  const rec = state.recognition;
+  if (rec) {
+    try { abort ? rec.abort() : rec.stop(); } catch (_) { finishSpeechRecognition(); }
+  } else {
+    finishSpeechRecognition();
+  }
+}
+
+function finishSpeechRecognition() {
+  const target = state.sttTarget;
+  if (state.sttStarted && !state.sttHeardAny && Date.now() - (state.sttPressAt || 0) >= 400) {
+    // 듣기는 시작됐는데 글자가 하나도 안 들어온 경우: 원인을 볼 수 있게 알려 준다
+    state.sttStarted = false;
+    const secs = ((Date.now() - (state.sttStartAt || Date.now())) / 1000).toFixed(1);
+    const why = `들은 시간:${secs}초 · 마지막 오류:${state.sttLastError || "없음"} · 재시도:${state.sttRetries || 0}`;
+    const androidAbort = state.sttLastError === "aborted" && /Android/i.test(navigator.userAgent || "");
+    const advice = androidAbort
+      ? "휴대폰의 음성 인식기가 바로 꺼졌습니다. ① Chrome을 완전히 닫았다가(최근 앱에서 밀어서 종료) 다시 열기 "
+        + "② 설정 > 일반 > 언어 및 입력(또는 키보드 목록) > 음성 입력·기본 음성 인식 서비스를 'Google'로 "
+        + "③ Play 스토어에서 'Google' 앱과 'Google 음성 인식 및 합성' 업데이트 · 사용 설정. 그동안은 텍스트로 입력해 주세요."
+      : "'듣는 중'이 보일 때 휴대폰에 가까이 말해 주세요. 계속 안 되면 텍스트로 입력해 주세요.";
+    micDiagnostics().then((diag) => showErrorBanner({
+      code: "STT_EMPTY",
+      title: "말한 내용이 인식되지 않았습니다",
+      message: `${advice} ${diag} · ${why}`
+    }));
+  }
+  state.sttActive = false;
+  state.sttToggle = false;
+  state.isRecording = false;
+  state.recognition = null;
+  setSttUi("idle", target);
+  // 적힌 내용을 확인하고 "응급실 추천받기"를 누를 수 있게 입력칸을 보여 준다 (휴대폰 키보드가 튀어나오지 않게 focus 는 하지 않음)
+  if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// 음성 버튼 표시: idle(대기) / preparing(준비 중) / listening(듣는 중). 추가 질문용 버튼도 같이 바꾼다.
+function setSttUi(mode, targetInputEl) {
+  const followUp = targetInputEl === els.followUpAnswerInput;
+  if (followUp) {
+    els.followUpSttBtn.textContent = mode === "listening" ? (state.sttToggle ? "🔴 듣는 중 · 누르면 멈춤" : "🔴 듣는 중 · 떼면 멈춤")
+      : mode === "preparing" ? "⏳ 준비 중" : "🎙️ 말로 답하기";
+    return;
+  }
+  els.sttBtn.classList.toggle("stt-recording", mode === "listening");
+  els.sttIcon.textContent = mode === "listening" ? "🔴" : mode === "preparing" ? "⏳" : "🎙️";
+  els.sttLabel.textContent = mode === "listening" ? (state.sttToggle ? "듣는 중 · 누르면 멈춤" : "듣는 중 · 떼면 멈춤")
+    : mode === "preparing" ? "준비 중..." : "눌러서 말하기";
 }
 
 // ============================================================================
@@ -1035,25 +1435,32 @@ function bindEvents() {
   document.getElementById("backToInputBtn").addEventListener("click", () => history.back());
   window.addEventListener("popstate", () => showScreen("input"));
   window.addEventListener("resize", () => {
-    const sheetEl = document.getElementById("sheet");
-    if (sheetEl?.classList.contains("sheet-collapsed")) fitCollapsedHeight(sheetEl);
+    if (!document.getElementById("screenRecommend").classList.contains("hidden")) setSheetState(getSheetState());
   });
 
-  // 아래 창: 손잡이를 누르면 펼침/접힘, 위아래로 밀어도 된다
+  // 아래 창: 손잡이(또는 제목 줄)를 위아래로 밀면 한 단계씩 (지도만 ↔ 기본 ↔ 목록만)
+  // 손잡이를 톡 누르면: 지도만 → 기본 → 목록만 → 기본
   const handle = document.getElementById("sheetHandle");
   handle.addEventListener("click", () => {
-    setSheetExpanded(!document.getElementById("sheet").classList.contains("sheet-expanded"));
+    const cur = getSheetState();
+    setSheetState(cur === "min" ? "mid" : cur === "mid" ? "full" : "mid");
   });
-  let dragStartY = null;
-  handle.addEventListener("touchstart", (e) => { dragStartY = e.touches[0].clientY; }, { passive: true });
-  handle.addEventListener("touchend", (e) => {
-    if (dragStartY === null) return;
-    const dy = e.changedTouches[0].clientY - dragStartY;
-    dragStartY = null;
-    if (Math.abs(dy) > 30) {
-      e.preventDefault();   // 밀기로 처리했으면 click 토글은 막는다
-      setSheetExpanded(dy < 0);
-    }
+  [handle, document.getElementById("recommendListTop")].forEach((zone) => {
+    let startY = null;
+    zone.addEventListener("touchstart", (e) => { startY = e.touches[0].clientY; }, { passive: true });
+    zone.addEventListener("touchend", (e) => {
+      if (startY === null) return;
+      const dy = e.changedTouches[0].clientY - startY;
+      startY = null;
+      if (Math.abs(dy) > 30) {
+        e.preventDefault();   // 밀기로 처리했으면 click 토글은 막는다
+        stepSheet(dy < 0 ? +1 : -1);
+      }
+    });
+  });
+  // 지도만 상태에서 제목 줄을 톡 누르면 기본으로 올린다
+  document.getElementById("recommendListTop").addEventListener("click", () => {
+    if (getSheetState() === "min") setSheetState("mid");
   });
 
   els.apiKeyInput.addEventListener("change", () => {
@@ -1088,8 +1495,12 @@ function bindEvents() {
   });
 
   // STT 버튼
-  els.sttBtn.addEventListener("click", () => startSpeechRecognition(els.symptomInput));
-  els.followUpSttBtn.addEventListener("click", () => startSpeechRecognition(els.followUpAnswerInput));
+  const ptt = bindPushToTalk(els.sttBtn, els.symptomInput);
+  bindPushToTalk(els.followUpSttBtn, els.followUpAnswerInput);
+  if (ptt === false) { // 아이폰 Chrome 등: 키보드 받아쓰기 방식
+    els.sttLabel.textContent = "눌러서 키보드로 말하기";
+    els.followUpSttBtn.textContent = "🎙️ 키보드로 말하기";
+  }
 
   // 샘플 문구 버튼
   document.querySelectorAll(".sample-btn").forEach((btn) => {

@@ -10,7 +10,7 @@
 평가 두 가지
 - 시간순: 앞 구간들로 보정을 맞추고 마지막 구간에서 잰다.
 - 서비스 모델: 모든 구간으로 맞추고, 서비스 모델의 검증 구간(더 나중 시각, 다른 학습 기간)에서 잰다.
-지표: Brier, 로그 손실, ECE (전체 / 거의 만실 1~3자리), 그리고 '수용 확률 99% 이상'이라고 말한 칸의 실제 만실 비율.
+지표: Brier, 로그 손실, ECE (전체 / 거의 만실 1~3자리), 그리고 '수용 확률 99% 이상'이라고 말한 데이터의 실제 만실 비율.
 """
 import argparse
 import json
@@ -62,7 +62,7 @@ def apply(cal: dict | None, p: np.ndarray) -> np.ndarray:
 
 def report(y: np.ndarray, p: np.ndarray, hvec: np.ndarray) -> dict:
     near = (hvec >= NEAR_FULL[0]) & (hvec <= NEAR_FULL[1])
-    sure = p <= 0.01                                   # 화면에 '수용 확률 99% 이상'으로 나갈 칸
+    sure = p <= 0.01                                   # 화면에 '수용 확률 99% 이상'으로 나갈 데이터
     return {
         "all": metrics(y, p),
         "near_full_1_3": metrics(y[near], p[near]),

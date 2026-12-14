@@ -28,7 +28,9 @@ ROOT = Path(__file__).resolve().parent
 SCENARIOS = ROOT / "scenarios.csv"            # 개발용: 오류 분석·규칙 튜닝에 사용
 HOLDOUT = ROOT / "scenarios_holdout.csv"       # 검증용: 튜닝에 쓰지 않고 최종 성능 보고에만 사용
 STRESS = ROOT / "scenarios_stress.csv"         # 구어체 스트레스: 횡설수설·음성인식 오류·함정 표현 (튜닝 금지)
-SETS = {"dev": SCENARIOS, "holdout": HOLDOUT, "stress": STRESS}
+HOLDOUT2 = ROOT / "scenarios_holdout2.csv"     # 검증용 2 (12/10): 검증용 1의 과소분류 5건으로 규칙을 만들기 전에 확정한 새 문제 (튜닝 금지)
+HOLDOUT3 = ROOT / "scenarios_holdout3.csv"     # 검증용 3 (12/12): 패혈증·당뇨 응급 규칙을 만들기 전에 확정. 비슷한 경증 14건 포함 (튜닝 금지)
+SETS = {"dev": SCENARIOS, "holdout": HOLDOUT, "stress": STRESS, "holdout2": HOLDOUT2, "holdout3": HOLDOUT3}
 
 
 def _split(value: str) -> list[str]:
@@ -188,7 +190,7 @@ def main() -> None:
     ap.add_argument("--limit", type=int, help="앞에서 N건만 실행 (빠른 확인용)")
     ap.add_argument("--name", help="결과 폴더 이름")
     ap.add_argument("--set", choices=list(SETS), default="dev",
-                    help="dev=개발용 201건(규칙 튜닝에 사용), holdout=검증용(튜닝에 안 쓴 문제), stress=구어체 스트레스")
+                    help="dev=개발용 201건(규칙 튜닝에 사용), holdout=검증용(튜닝에 안 쓴 문제), stress=구어체 스트레스, holdout2=검증용 2, holdout3=검증용 3(패혈증·당뇨 응급)")
     ap.add_argument("--replay", help="이전 cases.csv의 LLM 출력을 재사용 (Ollama 없이 후처리만 비교)")
     args = ap.parse_args()
 

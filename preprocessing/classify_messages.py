@@ -5,7 +5,7 @@
     python -m preprocessing.classify_messages --backend roberta    # KLUE-RoBERTa 파인튜닝 (GPU 권장)
     python -m preprocessing.classify_messages --backend rule       # 문구 규칙 (기준점)
     python -m preprocessing.classify_messages --backend oracle     # 정답을 한 줄로 줄였을 때의 상한
-    python -m preprocessing.score_parses --provisional --pred data/labels/cls_parse_<backend>.jsonl
+    python -m preprocessing.score_parses --pred data/labels/cls_parse_<backend>.jsonl   # 시험용은 사람이 확정한 정답 (12/12)
 
 문제를 이렇게 단순화한다 (여러 줄 구조는 분류기로 다루기 어렵다)
 - 문구마다 한 줄만 만든다. 상태는 줄들 중 가장 강한 제한(불가 > 기존 환자만 > 어려움 > 가능), 모든 줄이

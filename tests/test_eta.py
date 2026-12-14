@@ -34,7 +34,7 @@ def km(h):
 
 
 def est_cont(h):
-    return km(h) * ranking.ROAD_FACTOR / ranking.AVG_SPEED_KMH * 60
+    return ranking.estimate_parts(km(h))[0]      # 도심 구간 (합의 비율을 곱하는 부분)
 
 
 class FakeResp:
@@ -128,7 +128,7 @@ def far_seconds():
 
 def expected_scaled(sec: dict):
     ratio = sum(s / 60 for s in sec.values()) / sum(est_cont(h) for h in FAR)
-    return max(1, round(est_cont(OUTSIDE) * ratio))
+    return max(1, round(est_cont(OUTSIDE) * ratio + ranking.estimate_parts(km(OUTSIDE))[1]))
 
 
 def test_partial_failure_scales_by_sum_ratio(api, now):
@@ -138,7 +138,7 @@ def test_partial_failure_scales_by_sum_ratio(api, now):
     assert r["OUT"] == Eta(expected_scaled(sec), "estimate_scaled")
     assert r["OUT"].minutes > ranking.estimate_eta_min(km(OUTSIDE))
     median = statistics.median(sec[h["hpid"]] / 60 / est_cont(h) for h in FAR)
-    assert r["OUT"].minutes != round(est_cont(OUTSIDE) * median)      # 중앙값이 아니라 합의 비율
+    assert r["OUT"].minutes != round(est_cont(OUTSIDE) * median + ranking.estimate_parts(km(OUTSIDE))[1])      # 중앙값이 아니라 합의 비율
     assert all(r[h] == Eta(eta.to_minutes(s), "api") for h, s in sec.items())
 
 
@@ -281,3 +281,16 @@ def test_ranking_uses_eta_module(monkeypatch):
     result = algorithm.rank_hospitals(lat, lon, 2, ["외과"], [], 3)
     assert [h.hpid for h in result.hospitals][-1] == "A1100015"
     assert {h.hpid: h.eta_min for h in result.hospitals}["A1100015"] == 120
+
+
+def test_estimate_unchanged_within_kakao_radius():
+    for d in (0.5, 3.0, 9.9):                                    # 직선 10km 안은 예전 식 그대로
+        assert ranking.estimate_eta_min(d) == max(1, round(d * ranking.ROAD_FACTOR / ranking.AVG_SPEED_KMH * 60))
+
+
+def test_estimate_far_part_uses_highway_speed():
+    city, far = ranking.estimate_parts(50.0)                     # 영월→원주 정도 (직선 약 50km)
+    assert city == pytest.approx(ranking.CITY_ROAD_KM / ranking.AVG_SPEED_KMH * 60)
+    assert far == pytest.approx((50 * ranking.ROAD_FACTOR - ranking.CITY_ROAD_KM) / ranking.FAR_SPEED_KMH * 60)
+    assert ranking.estimate_eta_min(50.0) < round(50 * ranking.ROAD_FACTOR / ranking.AVG_SPEED_KMH * 60)
+    assert ranking.estimate_eta_min(20.0) < ranking.estimate_eta_min(30.0)   # 거리에 따라 계속 늘어난다

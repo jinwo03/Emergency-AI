@@ -26,6 +26,7 @@ JOBS = {
     "hospitals": (client.fetch_hospitals, store.save_hospitals),
     "beds": (client.fetch_realtime_beds, store.save_bed_snapshots),
     "messages": (client.fetch_messages, store.save_messages),
+    "acceptance": (client.fetch_disease_acceptance, store.save_disease_acceptance),
 }
 
 
@@ -61,6 +62,7 @@ def collect_once() -> None:
         run_job("hospitals")
     run_job("beds")
     run_job("messages")
+    run_job("acceptance")
 
 
 def main() -> None:

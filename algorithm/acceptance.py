@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 
 HORIZONS = (30, 60)
 FRESH_MIN = 15          # 마지막 병상 수집이 이보다 오래되면 예측하지 않는다
-BED_BUFFER_MIN = 60     # 창 시작보다 이만큼 앞선 갱신까지 읽는다 (격자 첫 칸 값을 채우려고)
+BED_BUFFER_MIN = 60     # 창 시작보다 이만큼 앞선 갱신까지 읽는다 (격자 첫 데이터 값을 채우려고)
 TOP_CONTRIBUTIONS = 5
 
 
